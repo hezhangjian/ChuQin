@@ -4,12 +4,13 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
-    "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview",
-    "tauri": "tauri",
+    "dev": "vite",
     "format": "prettier --write \"ui/**/*.{ts,tsx,css,json}\"",
-    "format:check": "prettier --check \"ui/**/*.{ts,tsx,css,json}\""
+    "format:check": "prettier --check \"ui/**/*.{ts,tsx,css,json}\"",
+    "macos:install": "node scripts/macos/install.mjs",
+    "preview": "vite preview",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

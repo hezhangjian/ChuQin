@@ -19,3 +19,8 @@ Documentation is organized by delivery surface:
 
 - **[CLI](./docs/cli/README.md)**: Command-line capabilities, modules, and usage notes.
 - **[UI](./docs/ui/README.md)**: Desktop application concepts, workflows, and tool-area documentation.
+
+## Local macOS installation
+
+Run `pnpm macos:install` from the worktree you want to use. It builds and installs ChuQin, updates its existing Dock
+entry, and opens the installed app. See [macOS development](./docs/development/macos.md) for usage and options.

@@ -29,3 +29,8 @@ workdir = "/Users/akka/OneDrive"
 
 - **[CLI](./docs/cli/README.md)**：命令行能力、模块说明与使用方式。
 - **[UI](./docs/ui/README.md)**：桌面应用概念、工作流与工具区文档。
+
+## macOS 本地安装
+
+在要使用的工作树中运行 `pnpm macos:install`，即可构建并安装 ChuQin、原位更新 Dock 入口，然后打开安装后的应用。
+现有 Launcher 的 Dock 图标会自动迁移到真正的 ChuQin。详细用法与选项见 [macOS 开发说明](./docs/development/macos.md)。
