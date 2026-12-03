@@ -1,9 +1,10 @@
-use chuqin_core::{AppContext, Error};
+use anyhow::Result;
+use chuqin_core::AppContext;
 use clap::Args;
 
 #[derive(Args, Debug)]
 pub struct PdfCommand {}
 
-pub fn run(ctx: &AppContext, command: PdfCommand) -> Result<(), Error> {
+pub fn run(_ctx: &AppContext, _command: PdfCommand) -> Result<()> {
     Ok(())
 }

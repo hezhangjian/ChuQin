@@ -1,33 +1,25 @@
 # ChuQin CLI
 
-ChuQin CLI provides command-line capabilities outside of the desktop application.
+ChuQin CLI provides command-line capabilities outside of the desktop application for terminal usage, shell scripting, and AI Agent automation.
 
-It supports direct terminal usage, shell scripting, automation workflows, and lightweight configuration checks without launching the desktop app.
-
-CLI shares the same root directory resolution as the desktop application. ChuQin first uses `$CHUQIN_DIR`. If
-`CHUQIN_DIR` is not set, it tries `~/.config/chuqin/config.toml` with a `workdir` value, for example
-`workdir = "/Users/akka/OneDrive"`. If neither is available, ChuQin falls back to the current user's home directory.
-
-## Overview
-
-CLI is organized into command groups.
+CLI shares the same root directory resolution as the desktop application (`$CHUQIN_DIR` -> `~/.config/chuqin/config.toml` -> `$HOME`).
 
 ## Examples
 
+- `chuqin todo`: List tasks in "My Day" and overdue items.
+- `chuqin todo add "Review evaluation metrics" --today --important`: Add a task directly into `$CHUQIN_DIR/Todo/Inbox.md`.
 - `chuqin excel create "Project Tracker"`: Create `./Project Tracker.xlsx` in the current directory.
-- `chuqin version`: Show the installed ChuQin version.
-- `chuqin pdf to-ppt ./demo.pdf`: Convert a PDF into a 16:9 PowerPoint deck.
 - `chuqin ppt create "Engineering Planning"`: Create `./Engineering Planning.pptx` in the current directory.
+- `chuqin word create "Weekly Sync"`: Create `./Weekly Sync.docx` using your template.
+- `chuqin version`: Show the installed ChuQin version.
 
 ## Command Modules
 
-CLI currently includes the following modules:
-
-- **[excel](./excel.md)**: Commands for Excel integrations.
-- **[gitcode](./gitcode.md)**: Commands for GitCode integrations.
-- **[gitee](./gitee.md)**: Commands for Gitee integrations.
-- **[outlook](./outlook.md)**: Commands for Outlook integrations.
+- **[excel](./excel.md)**: Commands for Excel workbook creation.
+- **[gitcode](./gitcode.md)**: Commands for GitCode repository management.
+- **[gitee](./gitee.md)**: Commands for Gitee repository management.
+- **[outlook](./outlook.md)**: Commands for Outlook PST email backup.
 - **[pdf](./pdf.md)**: Commands for PDF integrations.
-- **[ppt](./ppt.md)**: Commands for PPT integrations.
-- **[volcengine](./volcengine.md)**: Commands for VolcEngine integrations
-- **[word](./word.md)**: Commands for Word integrations
+- **[ppt](./ppt.md)**: Commands for PowerPoint deck creation.
+- **[todo](./todo.md)**: Commands for plain-text Markdown ToDo management.
+- **[word](./word.md)**: Commands for Word document creation.

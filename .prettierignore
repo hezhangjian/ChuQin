@@ -1,0 +1,5 @@
+.nsh/
+desktop/.nsh/
+node_modules/
+pnpm-lock.yaml
+target/

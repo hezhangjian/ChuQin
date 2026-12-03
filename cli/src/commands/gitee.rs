@@ -1,4 +1,5 @@
-use chuqin_core::{AppContext, Error};
+use anyhow::Result;
+use chuqin_core::AppContext;
 use clap::{Args, Subcommand};
 
 #[derive(Args, Debug)]
@@ -30,7 +31,7 @@ pub struct DeleteRepoArgs {
     pub repo: String,
 }
 
-pub fn run(ctx: &AppContext, command: GiteeCommand) -> Result<(), Error> {
+pub fn run(ctx: &AppContext, command: GiteeCommand) -> Result<()> {
     match command.command {
         GiteeSubcommand::Repo(command) => run_repo(ctx, command)?,
     }
@@ -38,12 +39,12 @@ pub fn run(ctx: &AppContext, command: GiteeCommand) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_repo(ctx: &AppContext, command: RepoCommand) -> Result<(), Error> {
+fn run_repo(ctx: &AppContext, command: RepoCommand) -> Result<()> {
     match command.command {
         RepoSubcommand::Delete(args) => {
-            chuqin_core::gitee::delete_repo(
+            chuqin_forge::gitee::delete_repo(
                 ctx,
-                &chuqin_core::gitee::DeleteRepoOptions {
+                &chuqin_forge::gitee::DeleteRepoOptions {
                     owner: args.owner,
                     repo: args.repo,
                 },
@@ -51,8 +52,7 @@ fn run_repo(ctx: &AppContext, command: RepoCommand) -> Result<(), Error> {
             println!("Deleted Gitee repository");
         }
         RepoSubcommand::List => {
-            let repos = chuqin_core::gitee::list_repos(ctx)?;
-
+            let repos = chuqin_forge::gitee::list_repos(ctx)?;
             for repo in repos {
                 let visibility = if repo.private { "private" } else { "public" };
                 println!("{}\t{}\t{}", repo.full_name, visibility, repo.html_url);

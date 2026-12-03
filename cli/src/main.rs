@@ -2,7 +2,7 @@ mod commands;
 
 use clap::{Parser, Subcommand};
 
-use commands::{excel, gitcode, gitee, outlook, pdf, ppt, word};
+use commands::{excel, gitcode, gitee, outlook, pdf, ppt, todo, word};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -26,6 +26,7 @@ enum Command {
     Outlook(outlook::OutlookCommand),
     Pdf(pdf::PdfCommand),
     Ppt(ppt::PptCommand),
+    Todo(todo::TodoCommand),
     Word(word::WordCommand),
 }
 

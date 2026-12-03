@@ -1,4 +1,5 @@
-use chuqin_core::{AppContext, Error};
+use anyhow::Result;
+use chuqin_core::AppContext;
 use clap::{Args, Subcommand};
 
 #[derive(Args, Debug)]
@@ -30,7 +31,7 @@ pub struct DeleteRepoArgs {
     pub repo: String,
 }
 
-pub fn run(ctx: &AppContext, command: GitcodeCommand) -> Result<(), Error> {
+pub fn run(ctx: &AppContext, command: GitcodeCommand) -> Result<()> {
     match command.command {
         GitcodeSubcommand::Repo(command) => run_repo(ctx, command)?,
     }
@@ -38,12 +39,12 @@ pub fn run(ctx: &AppContext, command: GitcodeCommand) -> Result<(), Error> {
     Ok(())
 }
 
-fn run_repo(ctx: &AppContext, command: RepoCommand) -> Result<(), Error> {
+fn run_repo(ctx: &AppContext, command: RepoCommand) -> Result<()> {
     match command.command {
         RepoSubcommand::Delete(args) => {
-            chuqin_core::gitcode::delete_repo(
+            chuqin_forge::gitcode::delete_repo(
                 ctx,
-                &chuqin_core::gitcode::DeleteRepoOptions {
+                &chuqin_forge::gitcode::DeleteRepoOptions {
                     owner: args.owner,
                     repo: args.repo,
                 },
@@ -51,8 +52,7 @@ fn run_repo(ctx: &AppContext, command: RepoCommand) -> Result<(), Error> {
             println!("Deleted GitCode repository");
         }
         RepoSubcommand::List => {
-            let repos = chuqin_core::gitcode::list_repos(ctx)?;
-
+            let repos = chuqin_forge::gitcode::list_repos(ctx)?;
             for repo in repos {
                 let visibility = if repo.private { "private" } else { "public" };
                 println!("{}\t{}\t{}", repo.full_name, visibility, repo.html_url);

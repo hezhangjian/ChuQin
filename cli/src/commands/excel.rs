@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use chuqin_core::{AppContext, Error, excel::CreateOptions};
+use anyhow::Result;
+use chuqin_core::AppContext;
+use chuqin_office::excel::CreateOptions;
 use clap::{Args, Subcommand};
 
 #[derive(Args, Debug)]
@@ -25,10 +27,10 @@ pub struct CreateWorkbookArgs {
     pub template: Option<String>,
 }
 
-pub fn run(ctx: &AppContext, command: ExcelCommand) -> Result<(), Error> {
+pub fn run(ctx: &AppContext, command: ExcelCommand) -> Result<()> {
     match command.command {
         ExcelSubcommand::Create(args) => {
-            let output_path = chuqin_core::excel::create_excel(
+            let output_path = chuqin_office::excel::create_excel(
                 ctx,
                 &args.title,
                 &CreateOptions {

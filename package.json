@@ -1,33 +1,21 @@
 {
   "name": "chuqin",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.1.0",
   "type": "module",
+  "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "build": "tsc && vite build",
-    "dev": "vite",
-    "format": "prettier --write \"ui/**/*.{ts,tsx,css,json}\"",
-    "format:check": "prettier --check \"ui/**/*.{ts,tsx,css,json}\"",
-    "macos:install": "node scripts/macos/install.mjs",
-    "preview": "vite preview",
-    "tauri": "tauri"
-  },
-  "dependencies": {
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2",
-    "i18next": "^26.3.0",
-    "lucide-react": "^1.16.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "react-i18next": "^17.0.8"
+    "build": "nsh build desktop",
+    "check": "nsh check desktop",
+    "dev": "nsh run desktop --target macos",
+    "format": "prettier --write \"desktop/**/*.{ts,tsx,json}\" \"scripts/*.mjs\"",
+    "format:check": "prettier --check \"desktop/**/*.{ts,tsx,json}\" \"scripts/*.mjs\"",
+    "package:macos": "nsh package desktop --target macos --out target/nsh",
+    "package:windows": "nsh package desktop --target windows --out target/nsh",
+    "test:desktop": "node scripts/test-desktop.mjs",
+    "test:desktop:macos": "node scripts/test-desktop.mjs --target macos"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2",
-    "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^4.6.0",
-    "prettier": "^3.8.3",
-    "typescript": "~5.8.3",
-    "vite": "^7.0.4"
+    "prettier": "^3.8.3"
   }
 }

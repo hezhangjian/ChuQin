@@ -4,12 +4,15 @@ pub mod gitee;
 pub mod outlook;
 pub mod pdf;
 pub mod ppt;
+pub mod todo;
 pub mod word;
 
-use crate::Command;
-use chuqin_core::{Error, load_context};
+use anyhow::Result;
+use chuqin_core::load_context;
 
-pub fn run(command: Command) -> Result<(), Error> {
+use crate::Command;
+
+pub fn run(command: Command) -> Result<()> {
     let ctx = load_context()?;
 
     match command {
@@ -22,6 +25,7 @@ pub fn run(command: Command) -> Result<(), Error> {
         Command::Outlook(command) => outlook::run(&ctx, command)?,
         Command::Pdf(command) => pdf::run(&ctx, command)?,
         Command::Ppt(command) => ppt::run(&ctx, command)?,
+        Command::Todo(command) => todo::run(&ctx, command)?,
         Command::Word(command) => word::run(&ctx, command)?,
     }
 

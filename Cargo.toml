@@ -1,7 +1,16 @@
 [workspace]
-members = ["core", "cli", "desktop"]
+members = [
+    "cli",
+    "crates/chuqin-agent",
+    "crates/chuqin-core",
+    "crates/chuqin-forge",
+    "crates/chuqin-office",
+    "crates/chuqin-todo",
+    "desktop",
+]
 resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.0.1"
+license = "Apache-2.0"
+version = "0.1.0"

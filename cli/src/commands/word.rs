@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use chuqin_core::{AppContext, Error, word::CreateOptions};
+use anyhow::Result;
+use chuqin_core::AppContext;
+use chuqin_office::word::CreateOptions;
 use clap::{Args, Subcommand};
 
 #[derive(Args, Debug)]
@@ -25,10 +27,10 @@ pub struct CreateDocArgs {
     pub template: Option<String>,
 }
 
-pub fn run(ctx: &AppContext, command: WordCommand) -> Result<(), Error> {
+pub fn run(ctx: &AppContext, command: WordCommand) -> Result<()> {
     match command.command {
         WordSubcommand::Create(args) => {
-            let output_path = chuqin_core::word::create_word(
+            let output_path = chuqin_office::word::create_word(
                 ctx,
                 &args.title,
                 &CreateOptions {

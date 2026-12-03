@@ -1,151 +1,284 @@
-//! Desktop backend for ChuQin app.
-//!
-//! This module initializes the Tauri application and manages the global state.
+//! Native NSH bridge connecting ToDo Markdown storage and CLI Agent conversations.
 
-mod commands;
-mod events;
-mod window_state;
+use std::path::PathBuf;
 
-use chuqin_core::AppContext;
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use tauri::Emitter;
+use chuqin_agent::{AgentConfig, AgentController};
+use chuqin_core::atomic::write_atomic;
+use chuqin_core::{AppContext, load_context};
+use chuqin_todo::{CreateTaskInput, TodoStore, UpdateTaskInput};
+use nsh_core::prelude::*;
+use serde::Deserialize;
+use serde_json::json;
 
-const CLOSE_TAB_MENU_ID: &str = "close_active_tab";
-
-/// Global application state shared across all Tauri commands.
-pub struct AppState {
-    context: Mutex<AppContext>,
-    outlook_backup_tasks: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    outlook_backup_task_counter: AtomicU64,
+#[native_module("chuqin/native")]
+fn native(registry: &mut Registry) {
+    registry.class::<AppBackend>().module::<SystemDialogs>();
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let context = chuqin_core::load_context().expect("Failed to load ChuQin context");
+#[derive(Deserialize)]
+struct SettingsPayload {
+    agent: AgentConfig,
+    default_directory: String,
+}
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .manage(AppState {
-            context: Mutex::new(context),
-            outlook_backup_tasks: Mutex::new(HashMap::new()),
-            outlook_backup_task_counter: AtomicU64::new(1),
-        })
-        .setup(|app| {
-            #[cfg(not(target_os = "windows"))]
-            {
-                use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+/// Owns ChuQin's Markdown ToDo store and CLI Agent session controller.
+#[class]
+pub struct AppBackend {
+    chats: AgentController,
+    context: AppContext,
+    todos: TodoStore,
+}
 
-                let handle = app.handle();
-                let close_tab = MenuItemBuilder::with_id(CLOSE_TAB_MENU_ID, "Close Tab")
-                    .accelerator("CmdOrCtrl+W")
-                    .build(handle)?;
-                let app_menu = SubmenuBuilder::new(handle, "chuqin")
-                    .about(None)
-                    .separator()
-                    .services()
-                    .separator()
-                    .hide()
-                    .hide_others()
-                    .show_all()
-                    .separator()
-                    .quit()
-                    .build()?;
-                let file_menu = SubmenuBuilder::new(handle, "File").item(&close_tab).build()?;
-                let edit_menu = SubmenuBuilder::new(handle, "Edit")
-                    .undo()
-                    .redo()
-                    .separator()
-                    .cut()
-                    .copy()
-                    .paste()
-                    .select_all()
-                    .build()?;
-                let window_menu = SubmenuBuilder::new(handle, "Window")
-                    .minimize()
-                    .maximize()
-                    .fullscreen()
-                    .separator()
-                    .bring_all_to_front()
-                    .build()?;
-                let menu = MenuBuilder::new(handle)
-                    .item(&app_menu)
-                    .item(&file_menu)
-                    .item(&edit_menu)
-                    .item(&window_menu)
-                    .build()?;
-
-                app.set_menu(menu)?;
+#[class]
+impl AppBackend {
+    /// Opens ChuQin's context, Markdown ToDo directory, and local chat state.
+    pub fn new() -> Self {
+        let context = load_context().unwrap_or_else(|_| {
+            let fallback = std::env::temp_dir().join("ChuQinFallback");
+            AppContext {
+                config: None,
+                data_dir: fallback.join("data"),
+                resources_dir: fallback.join("Resources"),
+                root_dir: fallback.clone(),
+                templates_dir: fallback.join("Resources/Templates"),
+                todo_dir: fallback.join("Todo"),
             }
+        });
+        let todos = TodoStore::new(context.todo_dir.clone());
+        let chats = AgentController::open(context.data_dir.clone(), context.root_dir.clone());
+        Self { chats, context, todos }
+    }
 
-            let window = window_state::create_main_window(app)?;
-
-            #[cfg(target_os = "windows")]
-            {
-                use tauri::window::{Effect, EffectsBuilder};
-
-                #[cfg(dev)]
-                {
-                    use tauri::image::Image;
-
-                    let ico_bytes = include_bytes!("../icons/icon.ico");
-                    let ico = ico::IconDir::read(std::io::Cursor::new(ico_bytes)).expect("failed to parse icon.ico");
-                    let window_icon = ico
-                        .entries()
-                        .iter()
-                        .filter(|entry| entry.width() >= 48)
-                        .min_by_key(|entry| entry.width())
-                        .or_else(|| ico.entries().last())
-                        .map(|entry| entry.decode().expect("failed to decode icon"))
-                        .map(|img| Image::new_owned(img.rgba_data().to_vec(), img.width(), img.height()));
-
-                    if let Some(icon) = window_icon {
-                        window.set_icon(icon)?;
-                    }
-                }
-
-                window.set_shadow(true)?;
-                window.set_effects(EffectsBuilder::new().effect(Effect::MicaLight).build())?;
-            }
-
-            window.show()?;
-            window.set_focus()?;
-
-            Ok(())
+    /// Returns a serialized JSON snapshot of ToDo items, lists, and chat sessions.
+    pub fn snapshot(&mut self) -> String {
+        let todo_snap = self.todos.snapshot().unwrap_or_else(|_| chuqin_todo::TodoSnapshot {
+            items: Vec::new(),
+            lists: Vec::new(),
+            today: String::new(),
+            todo_dir: self.context.todo_dir.to_string_lossy().into_owned(),
+        });
+        let chat_snap = self.chats.snapshot();
+        json!({
+            "root_dir": self.context.root_dir.to_string_lossy(),
+            "todos": todo_snap,
+            "chat": chat_snap,
         })
-        .on_window_event(|window, event| {
-            if window.label() == "main" {
-                window_state::save_main_window_on_event(window, event);
-            }
+        .to_string()
+    }
+
+    /// Polls active CLI Agent streams and checks for external Markdown file updates.
+    pub fn poll(&mut self) -> Option<String> {
+        let chat_changed = self.chats.poll();
+        let todo_changed = self.todos.check_external_changes();
+        if chat_changed || todo_changed {
+            Some(self.snapshot())
+        } else {
+            None
+        }
+    }
+
+    /// Creates a new ToDo item inside `$CHUQIN_DIR/Todo/`.
+    pub fn todo_create(&mut self, payload_json: String) -> Result<String, String> {
+        let input: CreateTaskInput = serde_json::from_str(&payload_json).map_err(err_str)?;
+        self.todos.create_task(input).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Toggles the completion state of a ToDo item.
+    pub fn todo_toggle(&mut self, id: String) -> Result<String, String> {
+        self.todos.toggle_task(&id).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Updates fields or list membership of an existing ToDo item.
+    pub fn todo_update(&mut self, id: String, payload_json: String) -> Result<String, String> {
+        let patch: UpdateTaskInput = serde_json::from_str(&payload_json).map_err(err_str)?;
+        self.todos.update_task(&id, patch).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Deletes a ToDo item from its Markdown list file.
+    pub fn todo_delete(&mut self, id: String) -> Result<String, String> {
+        self.todos.delete_task(&id).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Moves all completed tasks across lists into `Todo/Archive/YYYY-MM.md`.
+    pub fn todo_archive_completed(&mut self) -> Result<String, String> {
+        self.todos.archive_completed().map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Creates a new custom Markdown ToDo list file.
+    pub fn todo_create_list(&mut self, title: String) -> Result<String, String> {
+        self.todos.create_list(&title).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Deletes a custom Markdown ToDo list file.
+    pub fn todo_delete_list(&mut self, list_id: String) -> Result<String, String> {
+        self.todos.delete_list(&list_id).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Selects an existing chat session or switches to a new conversation (`None`).
+    pub fn chat_select(&mut self, session_id: Option<String>) -> Result<String, String> {
+        self.chats.select_session(session_id).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Sets the working directory for a new chat session.
+    pub fn chat_set_directory(&mut self, directory: String) -> Result<String, String> {
+        self.chats.set_new_directory(directory).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Updates the unsent draft of the selected or new conversation.
+    pub fn chat_draft(&mut self, text: String) {
+        self.chats.update_draft(text);
+    }
+
+    /// Sends the current draft or explicit prompt to the configured CLI Agent.
+    pub fn chat_send(&mut self, prompt: Option<String>) -> Result<String, String> {
+        let (session_id, linked_todo) = self.chats.send(prompt).map_err(err_str)?;
+        if let Some(todo_id) = linked_todo {
+            let _ = self.todos.update_task(
+                &todo_id,
+                UpdateTaskInput {
+                    chat_session_id: Some(Some(session_id)),
+                    ..Default::default()
+                },
+            );
+        }
+        Ok(self.snapshot())
+    }
+
+    /// Requests cancellation of a running CLI Agent process group.
+    pub fn chat_stop(&mut self, session_id: String) -> String {
+        self.chats.stop(&session_id);
+        self.snapshot()
+    }
+
+    /// Restores the last user prompt into the draft after a failed or interrupted run.
+    pub fn chat_retry(&mut self) -> Result<String, String> {
+        self.chats.retry().map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Pins or unpins a chat session in the navigator.
+    pub fn chat_pin(&mut self, session_id: String, pinned: bool) -> Result<String, String> {
+        self.chats.set_pinned(&session_id, pinned).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Archives or restores a chat session.
+    pub fn chat_archive(&mut self, session_id: String, archived: bool) -> Result<String, String> {
+        self.chats.set_archived(&session_id, archived).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Renames a chat session.
+    pub fn chat_rename(&mut self, session_id: String, title: String) -> Result<String, String> {
+        self.chats.rename_session(&session_id, &title).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Permanently deletes an inactive chat session.
+    pub fn chat_delete(&mut self, session_id: String) -> Result<String, String> {
+        self.chats.delete_session(&session_id).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Prepares or opens a chat conversation linked to the specified ToDo item.
+    pub fn chat_from_todo(&mut self, todo_id: String) -> Result<String, String> {
+        let todo_snap = self.todos.snapshot().map_err(err_str)?;
+        let item = todo_snap
+            .items
+            .iter()
+            .find(|t| t.id == todo_id)
+            .ok_or_else(|| "找不到该待办项".to_string())?;
+        self.chats
+            .prepare_from_todo(
+                &item.id,
+                &item.title,
+                &item.notes,
+                item.directory.as_deref(),
+                item.chat_session_id.as_deref(),
+            )
+            .map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Exports a chat session as portable Markdown text.
+    pub fn chat_export(&self, session_id: String) -> Result<String, String> {
+        let (filename, markdown) = self.chats.export_markdown(&session_id).map_err(err_str)?;
+        Ok(json!({ "filename": filename, "markdown": markdown }).to_string())
+    }
+
+    /// Updates CLI Agent configuration and default working directory.
+    pub fn save_settings(&mut self, payload_json: String) -> Result<String, String> {
+        let payload: SettingsPayload = serde_json::from_str(&payload_json).map_err(err_str)?;
+        self.chats
+            .update_settings(payload.agent, payload.default_directory)
+            .map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Flushes pending chat state to disk immediately.
+    pub fn flush(&mut self) -> Result<String, String> {
+        self.chats.flush().map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+}
+
+impl Default for AppBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Native OS folder chooser, path launcher, and save dialogs.
+#[module]
+pub struct SystemDialogs;
+
+#[module]
+impl SystemDialogs {
+    /// Opens the OS folder picker dialog.
+    pub async fn choose_folder() -> Option<String> {
+        rfd::AsyncFileDialog::new()
+            .set_title("选择工作文件夹")
+            .pick_folder()
+            .await
+            .map(|p| p.path().to_string_lossy().into_owned())
+    }
+
+    /// Opens a file or folder in Finder / Explorer / default application.
+    pub async fn open_path(path: String) -> Result<(), String> {
+        blocking(move || open::that(PathBuf::from(path)).map_err(err_str))
+            .await
+            .map_err(err_str)?
+    }
+
+    /// Saves exported Markdown content via the OS save dialog.
+    pub async fn save_markdown(filename: String, markdown: String) -> Result<Option<String>, String> {
+        let Some(file) = rfd::AsyncFileDialog::new()
+            .set_file_name(filename)
+            .add_filter("Markdown", &["md"])
+            .save_file()
+            .await
+        else {
+            return Ok(None);
+        };
+        let path = file.path().to_path_buf();
+        blocking(move || {
+            write_atomic(&path, markdown.as_bytes()).map_err(err_str)?;
+            Ok(Some(path.to_string_lossy().into_owned()))
         })
-        .on_menu_event(|app, event| {
-            if event.id().as_ref() == CLOSE_TAB_MENU_ID {
-                let _ = app.emit(events::CLOSE_ACTIVE_TAB, ());
-            }
-        })
-        .invoke_handler(tauri::generate_handler![
-            commands::config::config_get,
-            commands::config::config_read,
-            commands::config::config_update,
-            commands::config::config_write,
-            commands::excel::excel_create,
-            commands::files::files_create_directory,
-            commands::files::files_delete,
-            commands::files::files_list,
-            commands::files::files_read_text,
-            commands::files::files_rename,
-            commands::files::files_root,
-            commands::files::files_write_text,
-            commands::outlook::outlook_backup_pst,
-            commands::outlook::outlook_backup_pst_cancel,
-            commands::outlook::outlook_backup_pst_start,
-            commands::ppt::ppt_create,
-            commands::ppt::ppt_templates,
-            commands::word::word_create,
-            commands::word::word_templates,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .await
+        .map_err(err_str)?
+    }
+}
+
+fn err_str(error: impl std::fmt::Display) -> String {
+    format!("{error:#}")
 }

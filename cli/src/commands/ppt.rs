@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use chuqin_core::{AppContext, Error, ppt::CreateOptions};
+use anyhow::Result;
+use chuqin_core::AppContext;
+use chuqin_office::ppt::CreateOptions;
 use clap::{Args, Subcommand};
 
 #[derive(Args, Debug)]
@@ -25,10 +27,10 @@ pub struct CreateDeckArgs {
     pub template: Option<String>,
 }
 
-pub fn run(ctx: &AppContext, command: PptCommand) -> Result<(), Error> {
+pub fn run(ctx: &AppContext, command: PptCommand) -> Result<()> {
     match command.command {
         PptSubcommand::Create(args) => {
-            let output_path = chuqin_core::ppt::create_ppt(
+            let output_path = chuqin_office::ppt::create_ppt(
                 ctx,
                 &args.title,
                 &CreateOptions {

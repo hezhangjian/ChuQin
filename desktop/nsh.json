@@ -1,0 +1,16 @@
+{
+  "name": "ChuQin",
+  "id": "com.hezhangjian.chuqin",
+  "version": "0.1.0",
+  "build": 1,
+  "rust": ".",
+  "appearance": "system",
+  "icon": "icons/icon.png",
+  "theme": "theme.json",
+  "capabilities": {
+    "clipboard": true,
+    "openUrl": {
+      "schemes": ["https", "http", "mailto"]
+    }
+  }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "chuqin-office"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chuqin-core = { path = "../chuqin-core" }
+dirs = "6"
+docx-rs = "0.4"
+ppt-rs = "0.2"
+rust_xlsxwriter = "0.95"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+walkdir = "2"
+zip = { version = "8", default-features = false, features = ["deflate"] }

@@ -2,28 +2,24 @@
 
 ## Project Overview
 
-ChuQin is a local-first personal workspace assistant built around a user-owned filesystem root.
+ChuQin is a local-first personal workbench built around `$CHUQIN_DIR`, focusing on plain-text Markdown **ToDo** management and directory-scoped **CLI Agent Chat**.
 
-The primary product surface is the Tauri desktop app. The CLI is a selective companion surface for capabilities that are
-naturally useful from a terminal, shell script, or automation workflow. It is not expected to expose every desktop
-feature.
+The primary product surface is the native NSH desktop app (`desktop/`). The companion `chuqin` CLI (`cli/`) exposes terminal-friendly commands for ToDo, Office template creation, email archiving, and Git forge automation.
 
-This repository is organized as:
+This repository is organized as a modular Cargo workspace:
 
-- `core/`: shared Rust library for ChuQin-root context, file/document/PPT/PDF logic, OOXML helpers, and path handling.
-- `cli/`: selective Rust CLI built with `clap`, depending on `chuqin-core`. Add CLI commands only when the capability
-  makes sense outside the GUI.
-- `desktop/`: Tauri v2 desktop backend, depending on `chuqin-core`.
-- `ui/`: React + TypeScript frontend for the desktop app. Frontend source files live directly under `ui/` rather than
-  `ui/src/`.
-- `docs/`: product and command documentation.
-  - `docs/cli/`: CLI documentation. Update when adding/modifying CLI commands in `cli/src/`.
-  - `docs/tauri-commands/`: Tauri command documentation. Update when adding/modifying Tauri commands in `desktop/src/commands/`.
-  - `docs/ui/`: UI component documentation.
+- `crates/chuqin-core/`: zero-network core library for `$CHUQIN_DIR` context resolution, configuration, atomic file writes, and cross-process file locking.
+- `crates/chuqin-todo/`: lossless plain-text Markdown ToDo parser, serializer, and store (`$CHUQIN_DIR/Todo/*.md`).
+- `crates/chuqin-agent/`: CLI Agent subprocess supervisor (`OpenCode`, `Claude Code`, and custom JSONL commands), durable conversation state, and drafts.
+- `crates/chuqin-office/`: Word, PowerPoint, Excel template generation and Outlook PST backup helpers.
+- `crates/chuqin-forge/`: Gitee and GitCode repository management clients.
+- `cli/`: `chuqin` command-line binary built with `clap`.
+- `desktop/`: native NSH 0.4.0 desktop application (`ToDo` + `Chat`).
+- `docs/`: CLI and UI documentation.
 
 ## Package Manager
 
-- Use `pnpm` for all JavaScript/TypeScript package operations (install, add, remove, run scripts).
+- Use `pnpm` for all JavaScript/TypeScript package operations.
 - Never use `npm` or `yarn` commands.
 
 ## Code Style
@@ -33,16 +29,10 @@ This repository is organized as:
 - All commits must be signed-off using the `-s` flag (`git commit -s`).
 - When listing parallel items with no specific logical relationship, sort them alphabetically.
 
-## Implementation Guidance
+## Native UI & Verification
 
-- Implement features elegantly and with extensibility in mind. Split code into focused files/modules when that keeps the design clearer, reduces coupling, or makes future feature types easier to add.
-- When a task explicitly calls for refactoring or migration, treat the target architecture as the source of truth rather than preserving the old structure by default. Refactor boldly: move responsibilities to the right layer, delete redundant code, split or merge modules where it clarifies ownership, and leave compatibility shims only when they are necessary for a staged transition.
-- When the user explicitly asks not to preserve compatibility aliases during a rename or migration, remove the old names across code, docs, command surfaces, and tests instead of keeping transitional aliases.
-
-## Frontend
-
-- Keep CSS at the same abstraction level as the UI it describes. Document/window baseline rules belong in a tiny global
-  file such as `ui/window.css`; app shell layout, shell-scoped variables, panel backgrounds, borders, and resize handles
-  belong in `App.css`; component visuals and component-specific responsive rules belong next to that component. Do not
-  use `App.css` or vague shared `styles/` files as import aggregators or dumping grounds for lower-level component
-  styles. When moving styles to their owning layer, delete obsolete shared files instead of keeping empty buckets.
+- NSH CLI and `nsh-core` are pinned to `0.4.0`. Inspect generated `desktop/.nsh/types` for exact TSX bindings.
+- Components run once; read signals and props inside reactive JSX bindings or closures.
+- Keep semantic theme tokens in `desktop/theme.json`, shared controls in `desktop/ui/`, reactive store in `desktop/state/`, and feature views in `desktop/features/`.
+- Run `cargo test --workspace`, `pnpm check`, `pnpm build`, and `pnpm test:desktop`.
+- Never run unisolated desktop tests against real user state; `scripts/test-desktop.mjs` isolates both `CHUQIN_DIR` and `CHUQIN_DATA_DIR` under the system temporary directory.

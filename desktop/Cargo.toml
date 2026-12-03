@@ -1,27 +1,19 @@
 [package]
-name = "chuqin"
+name = "chuqin-desktop"
 version.workspace = true
-description = "A local-first personal workspace assistant built around a user-owned filesystem root"
-authors = ["Zhangjian He"]
 edition.workspace = true
-
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+license.workspace = true
+description = "ChuQin native NSH desktop app for ToDo and Chat"
 
 [lib]
-# The `_lib` suffix may seem redundant, but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "chuqin_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
-
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+name = "chuqin_desktop"
 
 [dependencies]
-chuqin-core = { path = "../core" }
-ico = "0.5"
+chuqin-agent = { path = "../crates/chuqin-agent" }
+chuqin-core = { path = "../crates/chuqin-core" }
+chuqin-todo = { path = "../crates/chuqin-todo" }
+nsh-core = "=0.4.0"
+open = "5"
+rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
-toml = "1"

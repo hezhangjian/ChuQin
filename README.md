@@ -1,26 +1,26 @@
 # ChuQin
 
-![License](https://img.shields.io/badge/license-Apache2.0-green)
+![License](https://img.shields.io/badge/License-Apache2.0-green)
 
 English | [简体中文](README_CN.md)
 
-**ChuQin** is a local-first personal workspace assistant built around a user-owned filesystem root. It helps people manage
-files, projects, knowledge, conversations, apps, and repeatable workflows in one desktop workbench.
+**ChuQin** is a local-first personal workbench centered on plain-text Markdown **ToDo** lists and directory-scoped **CLI Agent Chat**, built natively with Rust and NSH.
 
-It provides an immersive main-area experience centered on that root directory, where files, projects, knowledge, and
-workflows can stay organized, visible, and actionable through an integrated tool area.
+- **Plain-Text ToDo (`$CHUQIN_DIR/Todo/*.md`)**: Human-readable Markdown tasks compatible with Obsidian, iCloud, OneDrive, and Git—immune to cloud shutdowns.
+- **Directory-Scoped Chat**: Collaborate with local CLI Agents (`OpenCode`, `Claude Code`, or custom JSONL runners) inside any folder, and capture action items back into ToDo in one click.
+- **Reusable Rust Libraries & CLI**: Cleanly separated workspace crates (`chuqin-core`, `chuqin-todo`, `chuqin-agent`, `chuqin-office`, `chuqin-forge`) powering both the desktop app and the `chuqin` CLI.
 
-The GUI is the primary delivery surface of ChuQin. It is designed to let users work inside their personal workspace with
-visible context and reusable tools. CLI provides command-line capabilities outside the desktop application.
+## Working Directory
+
+ChuQin resolves `$CHUQIN_DIR` first. If unset, it reads `workdir` from `~/.config/chuqin/config.toml`:
+
+```toml
+workdir = "/Users/example/ChuQin"
+```
+
+If neither is configured, ChuQin falls back to the current user's home directory.
 
 ## Documentation
 
-Documentation is organized by delivery surface:
-
-- **[CLI](./docs/cli/README.md)**: Command-line capabilities, modules, and usage notes.
-- **[UI](./docs/ui/README.md)**: Desktop application concepts, workflows, and tool-area documentation.
-
-## Local macOS installation
-
-Run `pnpm macos:install` from the worktree you want to use. It builds and installs ChuQin, updates its existing Dock
-entry, and opens the installed app. See [macOS development](./docs/development/macos.md) for usage and options.
+- **[CLI](./docs/cli/README.md)**: Command-line modules and usage.
+- **[UI](./docs/ui/README.md)**: Native NSH desktop architecture and workflows.
