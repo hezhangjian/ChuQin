@@ -24,3 +24,13 @@ workdir = "/Users/example/ChuQin"
 
 - **[CLI](./docs/cli/README.md)**：命令行能力、模块说明与使用方式。
 - **[UI](./docs/ui/README.md)**：NSH 原生桌面端结构与交互说明。
+
+## macOS 本地安装与 Dock 更新
+
+在当前工作树（如 `ChuQin-dev`）中直接运行：
+
+```bash
+pnpm macos:install
+```
+
+即可通过 NSH 打包原生应用、原子替换 `~/Applications/ChuQin.app`、原位刷新 Dock 图标书签并自动打开应用。详细参数见 [macOS 开发安装说明](./docs/development/macos.md)。

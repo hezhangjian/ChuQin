@@ -24,3 +24,7 @@ If neither is configured, ChuQin falls back to the current user's home directory
 
 - **[CLI](./docs/cli/README.md)**: Command-line modules and usage.
 - **[UI](./docs/ui/README.md)**: Native NSH desktop architecture and workflows.
+
+## Local macOS Installation & Dock Refresh
+
+Run `pnpm macos:install` inside the worktree you want to use. It packages the NSH macOS bundle, atomically installs `~/Applications/ChuQin.app`, refreshes its Dock slot in place, and launches the app. See [macOS installation docs](./docs/development/macos.md) for options.
