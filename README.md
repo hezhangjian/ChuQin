@@ -4,7 +4,7 @@
 
 English | [简体中文](README_CN.md)
 
-**ChuQin** is a local-first personal workbench centered on plain-text Markdown **ToDo** lists and directory-scoped **CLI Agent Chat**, built natively with Rust and NSH.
+**ChuQin** is a local-first personal workbench centered on plain-text Markdown **ToDo** lists and directory-scoped **CLI Agent Chat**, built natively with Rust and NSH (zero Node.js dependency).
 
 - **Plain-Text ToDo (`$CHUQIN_DIR/Todo/*.md`)**: Human-readable Markdown tasks compatible with Obsidian, iCloud, OneDrive, and Git—immune to cloud shutdowns.
 - **Directory-Scoped Chat**: Collaborate with local CLI Agents (`OpenCode`, `Claude Code`, or custom JSONL runners) inside any folder, and capture action items back into ToDo in one click.
@@ -25,6 +25,11 @@ If neither is configured, ChuQin falls back to the current user's home directory
 - **[CLI](./docs/cli/README.md)**: Command-line modules and usage.
 - **[UI](./docs/ui/README.md)**: Native NSH desktop architecture and workflows.
 
-## Local macOS Installation & Dock Refresh
+## Developer Commands & macOS Dock Install
 
-Run `pnpm macos:install` inside the worktree you want to use. It packages the NSH macOS bundle, atomically installs `~/Applications/ChuQin.app`, refreshes its Dock slot in place, and launches the app. See [macOS installation docs](./docs/development/macos.md) for options.
+All workflows run through `cargo`:
+
+- `cargo dev`: Launch native desktop app in hot-reload mode.
+- `cargo dock` (or `cargo macos-install`): Package the macOS `.app` bundle, atomically install `~/Applications/ChuQin.app`, refresh its Dock slot in place, and open it. See [macOS installation docs](./docs/development/macos.md).
+- `cargo check-all`: Run `rustfmt`, `clippy`, and `nsh check`.
+- `cargo test-ui`: Run isolated end-to-end UI tests.

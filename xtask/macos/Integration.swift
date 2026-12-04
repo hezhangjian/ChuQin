@@ -160,7 +160,7 @@ func quitRunningApps(_ identity: AppIdentity) throws {
     for app in apps {
         print("Quitting \(app.localizedName ?? "ChuQin")...")
         guard app.terminate() else {
-            throw InstallError(message: "Please quit ChuQin, then retry pnpm macos:install --skip-build.")
+            throw InstallError(message: "Please quit ChuQin, then retry cargo macos-install --skip-build.")
         }
     }
     let deadline = Date().addingTimeInterval(15)
@@ -168,7 +168,7 @@ func quitRunningApps(_ identity: AppIdentity) throws {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
     guard apps.allSatisfy(\.isTerminated) else {
-        throw InstallError(message: "ChuQin is still running. Quit it and retry pnpm macos:install --skip-build.")
+        throw InstallError(message: "ChuQin is still running. Quit it and retry cargo macos-install --skip-build.")
     }
 }
 

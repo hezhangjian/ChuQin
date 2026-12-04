@@ -1,0 +1,9 @@
+[alias]
+build-app = "run -p xtask -- build"
+check-all = "run -p xtask -- check"
+dev = "run -p xtask -- dev"
+dock = "run -p xtask -- macos-install"
+macos-install = "run -p xtask -- macos-install"
+package-macos = "run -p xtask -- package --target macos"
+package-windows = "run -p xtask -- package --target windows"
+test-ui = "run -p xtask -- test-ui"

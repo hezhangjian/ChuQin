@@ -23,7 +23,7 @@ async function openApp(options: OpenOptions) {
 
 test('todo markdown lifecycle and bidirectional chat handoff', async () => {
   if (fixtureRoot.startsWith('__CHUQIN_')) {
-    throw new Error('Run pnpm test:desktop so test state is isolated in a temporary directory');
+    throw new Error('Run cargo test-ui so test state is isolated in a temporary directory');
   }
 
   const app = await openApp({height: 840, platform: 'macos', width: 1280});

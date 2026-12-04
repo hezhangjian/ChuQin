@@ -22,26 +22,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "pnpm"
-          cache-dependency-path: pnpm-lock.yaml
-
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
-
-      - name: Install frontend dependencies
-        run: pnpm install
 
       - name: Install NSH 0.4.0
         shell: pwsh
@@ -53,15 +38,16 @@ jobs:
           if (-not $cli) { throw 'NSH CLI not found in archive' }
           $cli.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Verify native application
+      - name: Verify Rust crates and NSH application
         run: |
-          pnpm check
-          pnpm build
-          pnpm test:desktop
+          cargo check-all
+          cargo build-app
+          cargo test --workspace
+          cargo test-ui
 
-      - name: Build ChuQin Desktop and CLI for Windows
+      - name: Package ChuQin Desktop and CLI for Windows
         run: |
-          pnpm package:windows
+          cargo package-windows
           cargo build --release -p chuqin-cli
 
       - name: Prepare release assets

@@ -18,18 +18,8 @@
 desktop/.nsh/
 *.nshb
 
-# Node
-**/node_modules
-
-# Python
-venv/
+# Environment
 **/.env
-__pycache__/
-*.egg-info/
-build/
-dist/
-**/.mypy_cache
-**/.ruff_cache
 
 # Rust
 target/
