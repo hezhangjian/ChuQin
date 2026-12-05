@@ -9,8 +9,8 @@ The primary product surface is the native NSH desktop app (`desktop/`). The comp
 This repository is organized as a modular Cargo workspace:
 
 - `crates/chuqin-core/`: zero-network core library for `$CHUQIN_DIR` context resolution, configuration, atomic file writes, and cross-process file locking.
-- `crates/chuqin-todo/`: lossless plain-text Markdown ToDo parser, serializer, and store (`$CHUQIN_DIR/Todo/*.md`).
-- `crates/chuqin-agent/`: CLI Agent subprocess supervisor (`OpenCode`, `Claude Code`, and custom JSONL commands), durable conversation state, and drafts.
+- `crates/chuqin-todo/`: lossless plain-text Markdown ToDo parser, serializer, and store (`$CHUQIN_DIR/Todo/*.md`) supporting Obsidian-compatible statuses (`active`, `waiting`, `paused`, `cancelled`, `done`), shorthand quick-add, and note writeback.
+- `crates/chuqin-agent/`: CLI Agent subprocess supervisor (`ACP`, `Antigravity`, `Claude Code`, `Codex`, `Gemini CLI`, `OpenCode`, and custom JSONL commands), local CLI detection, durable conversation state, retention aging GC, and drafts.
 - `crates/chuqin-office/`: Word, PowerPoint, Excel template generation and Outlook PST backup helpers.
 - `crates/chuqin-forge/`: Gitee and GitCode repository management clients.
 - `cli/`: `chuqin` command-line binary built with `clap`.

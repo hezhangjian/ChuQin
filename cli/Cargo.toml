@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+chuqin-agent = { path = "../crates/chuqin-agent" }
 chuqin-core = { path = "../crates/chuqin-core" }
 chuqin-forge = { path = "../crates/chuqin-forge" }
 chuqin-office = { path = "../crates/chuqin-office" }

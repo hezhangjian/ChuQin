@@ -1,6 +1,6 @@
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use chuqin_core::AppContext;
-use chuqin_todo::{CreateTaskInput, Scope, TodoStore, UpdateTaskInput};
+use chuqin_todo::{CreateTaskInput, Scope, TodoStatus, TodoStore, UpdateTaskInput};
 use clap::{Args, Subcommand, ValueEnum};
 
 #[derive(Args, Debug)]
@@ -16,8 +16,12 @@ pub enum TodoSubcommand {
     Done(TaskIdArgs),
     List(ListArgs),
     Lists,
+    Note(NoteArgs),
     Remove(TaskIdArgs),
+    RenameList(RenameListArgs),
     Reopen(TaskIdArgs),
+    Show(TaskIdArgs),
+    Status(StatusArgs),
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -29,6 +33,7 @@ pub enum ScopeArg {
     #[default]
     MyDay,
     Planned,
+    Waiting,
 }
 
 impl From<ScopeArg> for Scope {
@@ -40,6 +45,29 @@ impl From<ScopeArg> for Scope {
             ScopeArg::Inbox => Scope::Inbox,
             ScopeArg::MyDay => Scope::MyDay,
             ScopeArg::Planned => Scope::Planned,
+            ScopeArg::Waiting => Scope::Waiting,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum StatusArg {
+    #[default]
+    Active,
+    Cancelled,
+    Done,
+    Paused,
+    Waiting,
+}
+
+impl From<StatusArg> for TodoStatus {
+    fn from(value: StatusArg) -> Self {
+        match value {
+            StatusArg::Active => TodoStatus::Active,
+            StatusArg::Cancelled => TodoStatus::Cancelled,
+            StatusArg::Done => TodoStatus::Done,
+            StatusArg::Paused => TodoStatus::Paused,
+            StatusArg::Waiting => TodoStatus::Waiting,
         }
     }
 }
@@ -57,6 +85,8 @@ pub struct AddArgs {
     pub list: Option<String>,
     #[arg(short, long)]
     pub notes: Option<String>,
+    #[arg(long, value_enum, default_value_t = StatusArg::Active)]
+    pub status: StatusArg,
     #[arg(long)]
     pub today: bool,
 }
@@ -69,6 +99,27 @@ pub struct ListArgs {
     pub list: Option<String>,
     #[arg(short, long, value_enum, default_value_t = ScopeArg::MyDay)]
     pub scope: ScopeArg,
+}
+
+#[derive(Args, Debug)]
+pub struct NoteArgs {
+    pub id: String,
+    pub text: String,
+    #[arg(long, value_enum)]
+    pub status: Option<StatusArg>,
+}
+
+#[derive(Args, Debug)]
+pub struct RenameListArgs {
+    pub list_id: String,
+    pub title: String,
+}
+
+#[derive(Args, Debug)]
+pub struct StatusArgs {
+    pub id: String,
+    #[arg(value_enum)]
+    pub status: StatusArg,
 }
 
 #[derive(Args, Debug)]
@@ -92,19 +143,20 @@ pub fn run(ctx: &AppContext, command: TodoCommand) -> Result<()> {
                 list_id: args.list,
                 my_day: args.today,
                 notes: args.notes.unwrap_or_default(),
+                status: args.status.into(),
                 title: args.title,
             })?;
             println!("Added [{}] {} ({})", created.id, created.title, created.list_title);
         }
         TodoSubcommand::Archive => {
             let count = store.archive_completed()?;
-            println!("Archived {count} completed task(s)");
+            println!("Archived {count} closed task(s)");
         }
         TodoSubcommand::Done(args) => {
             let item = store.update_task(
                 &args.id,
                 UpdateTaskInput {
-                    completed: Some(true),
+                    status: Some(TodoStatus::Done),
                     ..Default::default()
                 },
             )?;
@@ -121,7 +173,13 @@ pub fn run(ctx: &AppContext, command: TodoCommand) -> Result<()> {
                 return Ok(());
             }
             for item in items {
-                let mark = if item.completed { "x" } else { " " };
+                let mark = match item.status {
+                    TodoStatus::Active => " ",
+                    TodoStatus::Cancelled => "-",
+                    TodoStatus::Done => "x",
+                    TodoStatus::Paused => "P",
+                    TodoStatus::Waiting => "W",
+                };
                 let star = if item.important { " ★" } else { "" };
                 let due = item
                     .due_date
@@ -140,19 +198,46 @@ pub fn run(ctx: &AppContext, command: TodoCommand) -> Result<()> {
                 println!("{:<16} {} ({} active)", list.id, list.title, list.active_count);
             }
         }
+        TodoSubcommand::Note(args) => {
+            let item = store.append_note(&args.id, &args.text, args.status.map(Into::into), None)?;
+            println!("Updated note on [{}] {}", item.id, item.title);
+        }
         TodoSubcommand::Remove(args) => {
             store.delete_task(&args.id)?;
             println!("Removed [{}]", args.id);
+        }
+        TodoSubcommand::RenameList(args) => {
+            let renamed = store.rename_list(&args.list_id, &args.title)?;
+            println!("Renamed list [{}] -> {}", renamed.id, renamed.title);
         }
         TodoSubcommand::Reopen(args) => {
             let item = store.update_task(
                 &args.id,
                 UpdateTaskInput {
-                    completed: Some(false),
+                    status: Some(TodoStatus::Active),
                     ..Default::default()
                 },
             )?;
             println!("Reopened [{}] {}", item.id, item.title);
+        }
+        TodoSubcommand::Show(args) => {
+            let snap = store.snapshot()?;
+            let item = snap
+                .items
+                .into_iter()
+                .find(|t| t.id == args.id)
+                .ok_or_else(|| anyhow!("Task not found: {}", args.id))?;
+            println!("{}", serde_json::to_string_pretty(&item)?);
+        }
+        TodoSubcommand::Status(args) => {
+            let item = store.update_task(
+                &args.id,
+                UpdateTaskInput {
+                    status: Some(args.status.into()),
+                    ..Default::default()
+                },
+            )?;
+            println!("Updated [{}] {} -> {:?}", item.id, item.title, item.status);
         }
     }
 

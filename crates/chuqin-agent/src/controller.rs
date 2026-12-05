@@ -8,28 +8,56 @@ use chuqin_core::atomic::{try_lock_file, write_atomic};
 use chuqin_core::paths::sanitize_filename;
 use serde::Serialize;
 
-use crate::adapters::{AgentConfig, AgentEvent, RunRequest};
-use crate::model::{ChatEntry, ChatSession, ChatStoreState, EntryKind, SessionStatus, new_id, now_secs};
+use crate::adapters::{
+    AgentConfig, AgentEvent, DetectedAgent, RunRequest, clean_remote_session, detect_available_agents,
+};
+use crate::model::{
+    ChatEntry, ChatSession, ChatStoreState, EntryKind, RetentionPolicy, SessionStatus, new_id, now_secs,
+};
 use crate::process::{AgentRun, launch};
 
 const MAX_EVENTS_PER_POLL: usize = 64;
+const SECS_PER_DAY: u64 = 86_400;
 
 struct ActiveRun {
     run: AgentRun,
     stopping: bool,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct StorageStats {
+    pub active_sessions: usize,
+    pub archived_sessions: usize,
+    pub chats_bytes: u64,
+    pub pinned_sessions: usize,
+    pub prunable_sessions: usize,
+    pub reclaimable_bytes: u64,
+    pub total_sessions: usize,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct PruneReport {
+    pub dry_run: bool,
+    pub matched_ids: Vec<String>,
+    pub matched_sessions: usize,
+    pub reclaimable_bytes: u64,
+    pub remote_cleaned: usize,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ControllerSnapshot {
+    pub available_agents: Vec<DetectedAgent>,
     pub blocked: bool,
     pub running: Vec<String>,
     pub state: ChatStoreState,
     pub stopping: Vec<String>,
     pub storage_error: Option<String>,
+    pub storage_stats: StorageStats,
 }
 
 pub struct AgentController {
     active: HashMap<String, ActiveRun>,
+    available_agents: Vec<DetectedAgent>,
     blocked: bool,
     data_dir: PathBuf,
     dirty: bool,
@@ -57,8 +85,10 @@ impl AgentController {
         };
 
         let recovered = state.recover_after_restart();
+        let available_agents = detect_available_agents();
         let mut controller = Self {
             active: HashMap::new(),
+            available_agents,
             blocked,
             data_dir,
             dirty: recovered,
@@ -66,7 +96,10 @@ impl AgentController {
             state,
             storage_error,
         };
-        if recovered && !controller.blocked {
+        if !controller.blocked && controller.state.retention.auto_prune_on_startup {
+            let _ = controller.prune_sessions(None, false);
+        }
+        if controller.dirty && !controller.blocked {
             let _ = controller.flush();
         }
         controller
@@ -83,12 +116,122 @@ impl AgentController {
         stopping.sort();
 
         ControllerSnapshot {
+            available_agents: self.available_agents.clone(),
             blocked: self.blocked,
             running,
             state: self.state.clone(),
             stopping,
             storage_error: self.storage_error.clone(),
+            storage_stats: self.storage_stats(),
         }
+    }
+
+    pub fn refresh_available_agents(&mut self) {
+        self.available_agents = detect_available_agents();
+    }
+
+    pub fn storage_stats(&self) -> StorageStats {
+        let chats_bytes = fs::metadata(self.data_dir.join("chats.json"))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let total_sessions = self.state.sessions.len();
+        let archived_sessions = self.state.sessions.iter().filter(|s| s.archived).count();
+        let active_sessions = total_sessions.saturating_sub(archived_sessions);
+        let pinned_sessions = self.state.sessions.iter().filter(|s| s.pinned).count();
+        let candidates = self.select_prunable_sessions(&self.state.retention);
+        let reclaimable_bytes: u64 = candidates
+            .iter()
+            .filter_map(|id| self.state.sessions.iter().find(|s| &s.id == id))
+            .map(estimate_session_bytes)
+            .sum();
+
+        StorageStats {
+            active_sessions,
+            archived_sessions,
+            chats_bytes,
+            pinned_sessions,
+            prunable_sessions: candidates.len(),
+            reclaimable_bytes,
+            total_sessions,
+        }
+    }
+
+    /// Prunes aged sessions according to the active or overridden retention policy.
+    pub fn prune_sessions(&mut self, policy_override: Option<RetentionPolicy>, dry_run: bool) -> Result<PruneReport> {
+        if !dry_run {
+            self.ensure_writable()?;
+        }
+        let policy = policy_override.unwrap_or_else(|| self.state.retention.clone());
+        let matched_ids = self.select_prunable_sessions(&policy);
+        let reclaimable_bytes: u64 = matched_ids
+            .iter()
+            .filter_map(|id| self.state.sessions.iter().find(|s| &s.id == id))
+            .map(estimate_session_bytes)
+            .sum();
+        let matched_sessions = matched_ids.len();
+
+        if dry_run || matched_ids.is_empty() {
+            return Ok(PruneReport {
+                dry_run,
+                matched_ids,
+                matched_sessions,
+                reclaimable_bytes,
+                remote_cleaned: 0,
+            });
+        }
+
+        let mut remote_cleaned = 0usize;
+        if policy.clean_remote_sessions {
+            for id in &matched_ids {
+                if let Some(session) = self.state.sessions.iter().find(|s| &s.id == id)
+                    && let Some(remote_id) = session.remote_session_id.as_deref()
+                    && clean_remote_session(&session.agent, remote_id).unwrap_or(false)
+                {
+                    remote_cleaned += 1;
+                }
+            }
+        }
+
+        self.state.sessions.retain(|s| !matched_ids.contains(&s.id));
+        if let Some(ref selected) = self.state.selected_session_id
+            && matched_ids.contains(selected)
+        {
+            self.state.selected_session_id = None;
+        }
+        self.dirty = true;
+        self.flush()?;
+
+        Ok(PruneReport {
+            dry_run: false,
+            matched_ids,
+            matched_sessions,
+            reclaimable_bytes,
+            remote_cleaned,
+        })
+    }
+
+    fn select_prunable_sessions(&self, policy: &RetentionPolicy) -> Vec<String> {
+        let now = now_secs();
+        let cutoff = now.saturating_sub(policy.max_age_days.saturating_mul(SECS_PER_DAY));
+
+        // Keep the N most recently updated non-pinned sessions regardless of age.
+        let mut ordered: Vec<&ChatSession> = self.state.sessions.iter().filter(|s| !s.pinned).collect();
+        ordered.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        let protected: std::collections::HashSet<&str> =
+            ordered.iter().take(policy.keep_recent).map(|s| s.id.as_str()).collect();
+
+        self.state
+            .sessions
+            .iter()
+            .filter(|s| {
+                !s.pinned
+                    && !self.active.contains_key(&s.id)
+                    && !protected.contains(s.id.as_str())
+                    && (!policy.prune_archived_only || s.archived)
+                    && s.updated_at <= cutoff
+            })
+            .map(|s| s.id.clone())
+            .collect()
     }
 
     pub fn poll(&mut self) -> bool {
@@ -165,6 +308,16 @@ impl AgentController {
         let canonical = canonicalize_dir(&directory)?;
         self.state.new_directory = Some(canonical.clone());
         self.state.record_recent_directory(&canonical);
+        self.dirty = true;
+        self.flush()
+    }
+
+    pub fn set_new_agent(&mut self, agent: Option<AgentConfig>) -> Result<()> {
+        self.ensure_writable()?;
+        if let Some(ref cfg) = agent {
+            cfg.validate()?;
+        }
+        self.state.new_agent = agent;
         self.dirty = true;
         self.flush()
     }
@@ -251,7 +404,6 @@ impl AgentController {
     /// Sends prompt in the active or newly created session. Returns `(session_id, linked_todo_id)`.
     pub fn send(&mut self, explicit_prompt: Option<String>) -> Result<(String, Option<String>)> {
         self.ensure_writable()?;
-        self.state.agent.validate()?;
 
         if let Some(session_id) = self.state.selected_session_id.clone() {
             ensure!(!self.active.contains_key(&session_id), "当前对话正在执行中");
@@ -262,6 +414,7 @@ impl AgentController {
                 .find(|s| s.id == session_id)
                 .ok_or_else(|| anyhow!("对话不存在"))?;
             ensure!(!session.archived, "此对话已归档，请先恢复");
+            session.agent.validate()?;
 
             let raw_prompt = explicit_prompt.unwrap_or_else(|| session.draft.clone());
             let prompt = raw_prompt.trim().to_string();
@@ -313,7 +466,8 @@ impl AgentController {
         let session_id = new_id();
         let now = now_secs();
         let linked_todo_id = self.state.pending_todo_id.take();
-        let config = self.state.agent.clone();
+        let config = self.state.new_agent.clone().unwrap_or_else(|| self.state.agent.clone());
+        config.validate()?;
         let title = derive_session_title(&prompt);
 
         let session = ChatSession {
@@ -439,12 +593,66 @@ impl AgentController {
         self.flush()
     }
 
+    /// Clears an expired remote session ID and prepares a fresh-context continuation prompt.
+    pub fn reset_remote_session(&mut self, session_id: &str, todo_context: Option<&str>) -> Result<()> {
+        self.ensure_writable()?;
+        ensure!(!self.active.contains_key(session_id), "当前对话正在执行中");
+        let session = self
+            .state
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == session_id)
+            .ok_or_else(|| anyhow!("对话不存在"))?;
+        session.remote_session_id = None;
+        session.entries.push(ChatEntry {
+            details: String::new(),
+            failed: false,
+            id: new_id(),
+            kind: EntryKind::Notice,
+            text: "已重置远端会话绑定，下一条消息将在全新底层会话中注入近期上下文继续。".into(),
+        });
+        if session.draft.trim().is_empty() {
+            let mut summary = String::from("继续之前的任务（原底层会话已老化，以下为关键上下文）：\n");
+            if let Some(todo_ctx) = todo_context.filter(|s| !s.trim().is_empty()) {
+                summary.push_str("\n关联待办：\n");
+                summary.push_str(todo_ctx.trim());
+                summary.push('\n');
+            }
+            if let Some(last_assistant) = session
+                .entries
+                .iter()
+                .rev()
+                .find(|e| e.kind == EntryKind::Assistant && !e.text.trim().is_empty())
+            {
+                let snippet: String = last_assistant.text.trim().chars().take(600).collect();
+                summary.push_str("\n上次结论摘录：\n");
+                summary.push_str(&snippet);
+                summary.push('\n');
+            }
+            summary.push_str("\n请基于以上背景继续下一步。");
+            session.draft = summary;
+        }
+        session.updated_at = now_secs();
+        self.dirty = true;
+        self.flush()
+    }
+
     pub fn delete_session(&mut self, session_id: &str) -> Result<()> {
         self.ensure_writable()?;
         ensure!(!self.active.contains_key(session_id), "请先停止正在执行的对话");
-        let before = self.state.sessions.len();
+        let removed = self
+            .state
+            .sessions
+            .iter()
+            .find(|s| s.id == session_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("对话不存在"))?;
+        if self.state.retention.clean_remote_sessions
+            && let Some(remote_id) = removed.remote_session_id.as_deref()
+        {
+            let _ = clean_remote_session(&removed.agent, remote_id);
+        }
         self.state.sessions.retain(|s| s.id != session_id);
-        ensure!(self.state.sessions.len() < before, "对话不存在");
         if self.state.selected_session_id.as_deref() == Some(session_id) {
             self.state.selected_session_id = None;
         }
@@ -452,16 +660,25 @@ impl AgentController {
         self.flush()
     }
 
-    pub fn update_settings(&mut self, agent: AgentConfig, default_directory: String) -> Result<()> {
+    pub fn update_settings(
+        &mut self,
+        agent: AgentConfig,
+        default_directory: String,
+        retention: Option<RetentionPolicy>,
+    ) -> Result<()> {
         self.ensure_writable()?;
         agent.validate()?;
         let canonical = canonicalize_dir(&default_directory)?;
         self.state.agent = agent;
         self.state.default_directory = canonical.clone();
+        if let Some(policy) = retention {
+            self.state.retention = policy;
+        }
         if self.state.new_directory.is_none() {
             self.state.new_directory = Some(canonical.clone());
         }
         self.state.record_recent_directory(&canonical);
+        self.available_agents = detect_available_agents();
         self.dirty = true;
         self.flush()
     }
@@ -637,6 +854,10 @@ fn apply_event(session: &mut ChatSession, event: AgentEvent) {
     }
 }
 
+fn estimate_session_bytes(session: &ChatSession) -> u64 {
+    serde_json::to_vec(session).map(|v| v.len() as u64).unwrap_or(0)
+}
+
 fn canonicalize_dir(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     ensure!(!trimmed.is_empty(), "请选择有效的工作文件夹");
@@ -697,6 +918,7 @@ mod tests {
                     model: String::new(),
                 },
                 work_dir.to_string_lossy().into_owned(),
+                None,
             )
             .unwrap();
 
@@ -723,6 +945,204 @@ mod tests {
         assert_eq!(session.status, SessionStatus::Idle);
         assert_eq!(session.remote_session_id.as_deref(), Some("remote-1"));
         assert!(session.entries.iter().any(|e| e.text.contains("收到，开始推进任务")));
+
+        // Verify fresh-context reset clears remote_session_id and seeds context draft.
+        controller
+            .reset_remote_session(&session_id, Some("整理周报：已完成初稿"))
+            .unwrap();
+        let after_reset = controller.snapshot();
+        let reset_sess = after_reset.state.sessions.iter().find(|s| s.id == session_id).unwrap();
+        assert!(reset_sess.remote_session_id.is_none());
+        assert!(reset_sess.draft.contains("整理周报：已完成初稿"));
+        assert!(reset_sess.draft.contains("收到，开始推进任务"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn acp_roundtrip_handles_load_fallback_permission_and_streaming() {
+        let root = std::env::temp_dir().join(format!("chuqin-acp-test-{}", Uuid::new_v4()));
+        let work_dir = root.join("work");
+        let data_dir = root.join("data");
+        fs::create_dir_all(&work_dir).unwrap();
+
+        let script = root.join("mock-acp.py");
+        fs::write(
+            &script,
+            r#"#!/usr/bin/env python3
+import json, sys
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    if method == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}}), flush=True)
+    elif method == "session/load":
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": "expired"}}), flush=True)
+    elif method == "session/new":
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "acp-sess-99"}}), flush=True)
+    elif method == "session/prompt":
+        print(json.dumps({"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": {"toolCall": {"title": "read_file"}, "options": [{"optionId": "allow-1", "kind": "allow_once", "name": "Allow"}]}}), flush=True)
+        perm_resp = json.loads(sys.stdin.readline())
+        assert perm_resp["result"]["outcome"]["optionId"] == "allow-1"
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "acp-sess-99", "update": {"sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "读取 README", "status": "completed", "rawOutput": "ok"}}}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "acp-sess-99", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ACP "}}}}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "acp-sess-99", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "已联通"}}}}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}}), flush=True)
+        break
+"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let mut controller = AgentController::open(data_dir.clone(), work_dir.clone());
+        controller
+            .update_settings(
+                AgentConfig {
+                    arguments: vec![script.to_string_lossy().into_owned()],
+                    executable: "/usr/bin/python3".into(),
+                    kind: AgentKind::Acp,
+                    model: String::new(),
+                },
+                work_dir.to_string_lossy().into_owned(),
+                None,
+            )
+            .unwrap();
+
+        let (session_id, _) = controller.send(Some("测试 ACP 握手".into())).unwrap();
+        for _ in 0..80 {
+            controller.poll();
+            if controller.snapshot().running.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let snap = controller.snapshot();
+        let sess = snap.state.sessions.iter().find(|s| s.id == session_id).unwrap();
+        assert_eq!(sess.status, SessionStatus::Idle);
+        assert_eq!(sess.remote_session_id.as_deref(), Some("acp-sess-99"));
+        assert!(
+            sess.entries
+                .iter()
+                .any(|e| e.kind == EntryKind::Tool && e.text == "读取 README")
+        );
+        assert!(
+            sess.entries
+                .iter()
+                .any(|e| e.kind == EntryKind::Assistant && e.text == "ACP 已联通")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn codex_gemini_and_antigravity_decoders_parse_protocol_events() {
+        let codex = crate::adapters::adapter(&AgentKind::Codex);
+        let ev1 = codex
+            .decode(r#"{"type":"thread.started","thread_id":"th-123"}"#)
+            .unwrap();
+        assert!(matches!(ev1.as_slice(), [AgentEvent::Session { id }] if id == "th-123"));
+        let ev2 = codex
+            .decode(r#"{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"Codex 完成"}}"#)
+            .unwrap();
+        assert!(matches!(ev2.as_slice(), [AgentEvent::Text { text, .. }] if text == "Codex 完成"));
+
+        let gemini = crate::adapters::adapter(&AgentKind::GeminiCli);
+        let gev1 = gemini.decode(r#"{"type":"init","session_id":"gem-77"}"#).unwrap();
+        assert!(matches!(gev1.as_slice(), [AgentEvent::Session { id }] if id == "gem-77"));
+        let gev2 = gemini
+            .decode(r#"{"type":"message","role":"assistant","content":"你好","delta":true}"#)
+            .unwrap();
+        assert!(matches!(gev2.as_slice(), [AgentEvent::Text { delta: true, text, .. }] if text == "你好"));
+
+        let agy = crate::adapters::adapter(&AgentKind::Antigravity);
+        let aev = agy
+            .decode(
+                r#"{"type":"message","conversation_id":"agy-88","role":"assistant","content":"已处理","delta":true}"#,
+            )
+            .unwrap();
+        assert_eq!(aev.len(), 2);
+    }
+
+    #[test]
+    fn retention_prune_respects_pinned_recent_and_archived_only() {
+        let root = std::env::temp_dir().join(format!("chuqin-prune-test-{}", Uuid::new_v4()));
+        let work_dir = root.join("work");
+        let data_dir = root.join("data");
+        fs::create_dir_all(&work_dir).unwrap();
+
+        let now = now_secs();
+        let old_ts = now.saturating_sub(45 * SECS_PER_DAY);
+        let make_sess = |id: &str, archived: bool, pinned: bool, updated_at: u64| ChatSession {
+            agent: AgentConfig::default(),
+            archived,
+            created_at: updated_at,
+            directory: work_dir.to_string_lossy().into_owned(),
+            draft: String::new(),
+            entries: vec![ChatEntry {
+                details: String::new(),
+                failed: false,
+                id: new_id(),
+                kind: EntryKind::User,
+                text: format!("session {id}"),
+            }],
+            id: id.into(),
+            linked_todo_id: None,
+            pinned,
+            remote_session_id: None,
+            status: SessionStatus::Idle,
+            title: id.into(),
+            updated_at,
+        };
+
+        let mut controller = AgentController::open(data_dir.clone(), work_dir.clone());
+        controller.state.sessions = vec![
+            make_sess("recent-active", false, false, now),
+            make_sess("old-archived", true, false, old_ts),
+            make_sess("old-pinned", true, true, old_ts),
+            make_sess("old-active", false, false, old_ts),
+        ];
+        controller.flush().unwrap();
+
+        let policy = RetentionPolicy {
+            auto_prune_on_startup: false,
+            clean_remote_sessions: false,
+            keep_recent: 1,
+            max_age_days: 30,
+            prune_archived_only: true,
+        };
+        let dry = controller.prune_sessions(Some(policy.clone()), true).unwrap();
+        assert_eq!(dry.matched_ids, vec!["old-archived".to_string()]);
+        assert_eq!(controller.snapshot().state.sessions.len(), 4);
+
+        let real = controller.prune_sessions(Some(policy), false).unwrap();
+        assert_eq!(real.matched_sessions, 1);
+        assert_eq!(controller.snapshot().state.sessions.len(), 3);
+        assert!(
+            controller
+                .snapshot()
+                .state
+                .sessions
+                .iter()
+                .any(|s| s.id == "old-pinned")
+        );
+        assert!(
+            controller
+                .snapshot()
+                .state
+                .sessions
+                .iter()
+                .any(|s| s.id == "old-active")
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

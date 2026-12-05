@@ -12,7 +12,7 @@ use crate::format::{
     serialize_markdown_list,
 };
 use crate::model::{
-    CreateTaskInput, DEFAULT_INBOX_TITLE, INBOX_LIST_ID, Scope, TodoItem, TodoListSummary, TodoSnapshot,
+    CreateTaskInput, DEFAULT_INBOX_TITLE, INBOX_LIST_ID, Scope, TodoItem, TodoListSummary, TodoSnapshot, TodoStatus,
     UpdateTaskInput, is_valid_date,
 };
 use crate::{Error, Result};
@@ -64,7 +64,7 @@ impl TodoStore {
 
             for block in parsed.blocks {
                 if let Block::Task(task) = block {
-                    if task.completed {
+                    if task.status.is_closed() {
                         completed_count += 1;
                     } else {
                         active_count += 1;
@@ -143,6 +143,42 @@ impl TodoStore {
         })
     }
 
+    pub fn rename_list(&mut self, list_id: &str, new_title: &str) -> Result<TodoListSummary> {
+        let trimmed = new_title.trim();
+        if trimmed.is_empty() {
+            return Err(Error::InvalidInput("请输入清单名称".into()));
+        }
+        if trimmed.chars().count() > 60 {
+            return Err(Error::InvalidInput("清单名称最多 60 个字符".into()));
+        }
+
+        let (actual_id, path, default_title, mut parsed) = self.load_or_init_list(list_id)?;
+        parsed.title = Some(trimmed.to_string());
+        let serialized = serialize_markdown_list(&default_title, &parsed);
+        write_atomic(&path, serialized.as_bytes())?;
+        self.refresh_stamp();
+
+        let mut active_count = 0;
+        let mut completed_count = 0;
+        for block in &parsed.blocks {
+            if let Block::Task(task) = block {
+                if task.status.is_closed() {
+                    completed_count += 1;
+                } else {
+                    active_count += 1;
+                }
+            }
+        }
+
+        Ok(TodoListSummary {
+            active_count,
+            completed_count,
+            is_inbox: actual_id.eq_ignore_ascii_case(INBOX_LIST_ID),
+            id: actual_id,
+            title: trimmed.to_string(),
+        })
+    }
+
     pub fn delete_list(&mut self, list_id: &str) -> Result<()> {
         if list_id.eq_ignore_ascii_case(INBOX_LIST_ID) {
             return Err(Error::InvalidInput("默认收集箱不可删除".into()));
@@ -169,10 +205,11 @@ impl TodoStore {
         let (actual_list_id, list_path, default_title, mut parsed) = self.load_or_init_list(&target_list_id)?;
         let list_title = parsed.title.clone().unwrap_or_else(|| default_title.clone());
 
+        let status = input.status;
         let record = TaskRecord {
             chat_session_id: clean_opt(input.chat_session_id),
-            completed: false,
-            completed_date: None,
+            completed: status.is_done(),
+            completed_date: if status.is_closed() { Some(today_string()) } else { None },
             directory: clean_opt(input.directory),
             due_date,
             explicit_id: true,
@@ -180,6 +217,7 @@ impl TodoStore {
             important: input.important,
             my_day: input.my_day,
             notes: input.notes.trim().to_string(),
+            status,
             title,
         };
         let item = record.clone().into_item(&actual_list_id, &list_title);
@@ -259,7 +297,16 @@ impl TodoStore {
         if let Some(chat_opt) = patch.chat_session_id {
             task.chat_session_id = clean_opt(chat_opt);
         }
-        if let Some(completed) = patch.completed {
+        if let Some(status) = patch.status {
+            task.status = status;
+            task.completed = status.is_done();
+            task.completed_date = if status.is_closed() { Some(today) } else { None };
+        } else if let Some(completed) = patch.completed {
+            task.status = if completed {
+                TodoStatus::Done
+            } else {
+                TodoStatus::Active
+            };
             task.completed = completed;
             task.completed_date = if completed { Some(today) } else { None };
         }
@@ -304,6 +351,41 @@ impl TodoStore {
         Ok(item)
     }
 
+    /// Appends a note entry to an existing task and optionally updates its status and linked chat session.
+    pub fn append_note(
+        &mut self,
+        task_id: &str,
+        addition: &str,
+        next_status: Option<TodoStatus>,
+        chat_session_id: Option<String>,
+    ) -> Result<TodoItem> {
+        let trimmed = addition.trim();
+        let snap = self.snapshot()?;
+        let existing = snap
+            .items
+            .iter()
+            .find(|t| t.id == task_id)
+            .ok_or_else(|| Error::NotFound(task_id.to_string()))?;
+
+        let merged_notes = if trimmed.is_empty() {
+            existing.notes.clone()
+        } else if existing.notes.trim().is_empty() {
+            trimmed.to_string()
+        } else {
+            format!("{}\n\n{}", existing.notes.trim(), trimmed)
+        };
+
+        self.update_task(
+            task_id,
+            UpdateTaskInput {
+                chat_session_id: chat_session_id.map(Some),
+                notes: Some(merged_notes),
+                status: next_status,
+                ..Default::default()
+            },
+        )
+    }
+
     pub fn delete_task(&mut self, task_id: &str) -> Result<()> {
         let all_lists = self.load_all_lists()?;
         for (list_id, default_title, mut parsed) in all_lists {
@@ -334,7 +416,7 @@ impl TodoStore {
             let mut retained = Vec::with_capacity(parsed.blocks.len());
             for block in parsed.blocks {
                 match block {
-                    Block::Task(task) if task.completed => {
+                    Block::Task(task) if task.status.is_closed() => {
                         archived_lines.push_str(&format_task_block(&task));
                         moved += 1;
                         changed = true;
@@ -474,25 +556,27 @@ impl TodoStore {
 pub fn matches_scope(item: &TodoItem, scope: Scope, today: &str) -> bool {
     match scope {
         Scope::MyDay => {
-            if item.completed {
+            if item.status.is_closed() {
                 item.completed_date.as_deref() == Some(today)
                     && (item.my_day || item.due_date.as_deref() == Some(today))
             } else {
-                item.my_day || item.due_date.as_deref().is_some_and(|d| d <= today)
+                !item.status.is_deferred() && (item.my_day || item.due_date.as_deref().is_some_and(|d| d <= today))
             }
         }
-        Scope::Inbox => item.list_id == INBOX_LIST_ID && !item.completed,
-        Scope::Important => item.important && !item.completed,
-        Scope::Planned => item.due_date.is_some() && !item.completed,
-        Scope::All => !item.completed,
-        Scope::Completed => item.completed,
+        Scope::Inbox => item.list_id == INBOX_LIST_ID && !item.status.is_closed(),
+        Scope::Important => item.important && !item.status.is_closed(),
+        Scope::Planned => item.due_date.is_some() && !item.status.is_closed(),
+        Scope::Waiting => item.status.is_deferred(),
+        Scope::All => !item.status.is_closed(),
+        Scope::Completed => item.status.is_closed(),
     }
 }
 
 fn sort_items(items: &mut [TodoItem], scope: Scope) {
     items.sort_by(|a, b| {
-        a.completed
-            .cmp(&b.completed)
+        a.status
+            .is_closed()
+            .cmp(&b.status.is_closed())
             .then_with(|| {
                 if scope == Scope::Planned {
                     a.due_date.cmp(&b.due_date)
@@ -607,6 +691,7 @@ mod tests {
                 list_id: Some("Inbox".into()),
                 my_day: true,
                 notes: "准备评审材料".into(),
+                status: TodoStatus::Active,
                 title: "完成 Ontology 方案".into(),
             })
             .unwrap();
@@ -625,9 +710,26 @@ mod tests {
         assert_eq!(moved.list_id, work.id);
         assert_eq!(moved.list_title, "工作");
 
+        // Rename list and verify task reflects new title.
+        let renamed = store.rename_list(&work.id, "高优工作").unwrap();
+        assert_eq!(renamed.title, "高优工作");
+
+        // Append note and transition to Waiting, then verify Waiting scope.
+        let updated = store
+            .append_note(&created.id, "已发评审邮件，等待结论", Some(TodoStatus::Waiting), None)
+            .unwrap();
+        assert_eq!(updated.status, TodoStatus::Waiting);
+        assert!(updated.notes.contains("准备评审材料"));
+        assert!(updated.notes.contains("已发评审邮件，等待结论"));
+        let waiting = store.query(Scope::Waiting, None).unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, created.id);
+        assert!(store.query(Scope::MyDay, None).unwrap().is_empty());
+
         // Complete and archive.
         let toggled = store.toggle_task(&created.id).unwrap();
         assert!(toggled.completed);
+        assert_eq!(toggled.status, TodoStatus::Done);
         assert!(toggled.completed_date.is_some());
 
         let archived_count = store.archive_completed().unwrap();

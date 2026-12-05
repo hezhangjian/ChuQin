@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::model::{TodoItem, is_valid_date};
+use crate::model::{TodoItem, TodoStatus, is_valid_date};
 
 #[derive(Clone, Debug)]
 pub struct ParsedListFile {
@@ -12,6 +12,46 @@ pub struct ParsedListFile {
 pub enum Block {
     Raw(String),
     Task(TaskRecord),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ParsedQuickInput {
+    pub due_date: Option<String>,
+    pub important: bool,
+    pub my_day: bool,
+    pub status: TodoStatus,
+    pub title: String,
+}
+
+/// Parses inline shorthand tokens (`!`, `@today`, `@waiting`, `@paused`, `due:YYYY-MM-DD`) from quick-add input.
+pub fn parse_quick_input(raw: &str) -> ParsedQuickInput {
+    let mut parsed = ParsedQuickInput::default();
+    let mut title_tokens = Vec::new();
+
+    for token in raw.split_whitespace() {
+        match token {
+            "!" | "★" | "⭐" => parsed.important = true,
+            "@today" | "@myday" => parsed.my_day = true,
+            "@waiting" => parsed.status = TodoStatus::Waiting,
+            "@paused" => parsed.status = TodoStatus::Paused,
+            "@cancelled" => parsed.status = TodoStatus::Cancelled,
+            _ => {
+                if let Some(date) = token
+                    .strip_prefix("due:")
+                    .or_else(|| token.strip_prefix('📅'))
+                    .or_else(|| token.strip_prefix("@due(").and_then(|s| s.strip_suffix(')')))
+                    && is_valid_date(date)
+                {
+                    parsed.due_date = Some(date.to_string());
+                    continue;
+                }
+                title_tokens.push(token);
+            }
+        }
+    }
+
+    parsed.title = title_tokens.join(" ");
+    parsed
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +66,7 @@ pub struct TaskRecord {
     pub important: bool,
     pub my_day: bool,
     pub notes: String,
+    pub status: TodoStatus,
     pub title: String,
 }
 
@@ -33,7 +74,7 @@ impl TaskRecord {
     pub fn into_item(self, list_id: &str, list_title: &str) -> TodoItem {
         TodoItem {
             chat_session_id: self.chat_session_id,
-            completed: self.completed,
+            completed: self.status.is_done(),
             completed_date: self.completed_date,
             directory: self.directory,
             due_date: self.due_date,
@@ -43,6 +84,7 @@ impl TaskRecord {
             list_title: list_title.to_string(),
             my_day: self.my_day,
             notes: self.notes,
+            status: self.status,
             title: self.title,
         }
     }
@@ -156,7 +198,11 @@ pub fn serialize_markdown_list(default_title: &str, file: &ParsedListFile) -> St
 }
 
 pub fn format_task_block(task: &TaskRecord) -> String {
-    let check = if task.completed { "x" } else { " " };
+    let check = match task.status {
+        TodoStatus::Cancelled => "-",
+        TodoStatus::Done => "x",
+        TodoStatus::Active | TodoStatus::Paused | TodoStatus::Waiting => " ",
+    };
     let mut line = format!("- [{check}] {}", task.title.trim());
 
     if task.important {
@@ -165,10 +211,15 @@ pub fn format_task_block(task: &TaskRecord) -> String {
     if task.my_day {
         line.push_str(" @today");
     }
+    match task.status {
+        TodoStatus::Waiting => line.push_str(" @waiting"),
+        TodoStatus::Paused => line.push_str(" @paused"),
+        TodoStatus::Active | TodoStatus::Cancelled | TodoStatus::Done => {}
+    }
     if let Some(due) = &task.due_date {
         line.push_str(&format!(" 📅{due}"));
     }
-    if task.completed
+    if task.status.is_closed()
         && let Some(done_date) = &task.completed_date
     {
         line.push_str(&format!(" ✅{done_date}"));
@@ -220,20 +271,24 @@ fn parse_task_line(list_id: &str, ordinal: usize, line: &str) -> Option<TaskReco
         return None;
     }
 
-    let (completed, rest) = if let Some(r) = trimmed.strip_prefix("- [ ] ") {
-        (false, r)
+    let (mut status, rest) = if let Some(r) = trimmed.strip_prefix("- [ ] ") {
+        (TodoStatus::Active, r)
     } else if let Some(r) = trimmed
         .strip_prefix("- [x] ")
         .or_else(|| trimmed.strip_prefix("- [X] "))
     {
-        (true, r)
+        (TodoStatus::Done, r)
+    } else if let Some(r) = trimmed.strip_prefix("- [-] ") {
+        (TodoStatus::Cancelled, r)
     } else if let Some(r) = trimmed.strip_prefix("* [ ] ") {
-        (false, r)
+        (TodoStatus::Active, r)
+    } else if let Some(r) = trimmed.strip_prefix("* [-] ") {
+        (TodoStatus::Cancelled, r)
     } else {
         let r = trimmed
             .strip_prefix("* [x] ")
             .or_else(|| trimmed.strip_prefix("* [X] "))?;
-        (true, r)
+        (TodoStatus::Done, r)
     };
 
     let mut important = false;
@@ -259,6 +314,24 @@ fn parse_task_line(list_id: &str, ordinal: usize, line: &str) -> Option<TaskReco
         }
         if token == "@today" || token == "@myday" {
             my_day = true;
+            continue;
+        }
+        if token == "@waiting" {
+            if status == TodoStatus::Active {
+                status = TodoStatus::Waiting;
+            }
+            continue;
+        }
+        if token == "@paused" {
+            if status == TodoStatus::Active {
+                status = TodoStatus::Paused;
+            }
+            continue;
+        }
+        if token == "@cancelled" {
+            if !status.is_done() {
+                status = TodoStatus::Cancelled;
+            }
             continue;
         }
         if let Some(date) = token.strip_prefix('📅')
@@ -294,7 +367,7 @@ fn parse_task_line(list_id: &str, ordinal: usize, line: &str) -> Option<TaskReco
 
     Some(TaskRecord {
         chat_session_id: None,
-        completed,
+        completed: status.is_done(),
         completed_date,
         directory: None,
         due_date,
@@ -303,6 +376,7 @@ fn parse_task_line(list_id: &str, ordinal: usize, line: &str) -> Option<TaskReco
         important,
         my_day,
         notes: String::new(),
+        status,
         title,
     })
 }
@@ -368,5 +442,43 @@ mod tests {
         assert!(task.my_day);
         assert!(!task.explicit_id);
         assert_eq!(task.id.len(), 6);
+    }
+
+    #[test]
+    fn roundtrips_workflow_statuses_and_obsidian_cancelled_checkbox() {
+        let source = "\
+# 事项
+
+- [ ] 等开源社区回复 @waiting ^w12345
+- [ ] Daybreak 方案 @paused ^p12345
+- [-] 机票降价监控 ✅2026-12-03 ^c12345
+";
+        let parsed = parse_markdown_list("Inbox", source);
+        let tasks: Vec<_> = parsed
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Task(t) => Some(t),
+                Block::Raw(_) => None,
+            })
+            .collect();
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[0].status, crate::model::TodoStatus::Waiting);
+        assert_eq!(tasks[1].status, crate::model::TodoStatus::Paused);
+        assert_eq!(tasks[2].status, crate::model::TodoStatus::Cancelled);
+        assert!(!tasks[2].completed);
+
+        let serialized = serialize_markdown_list("Inbox", &parsed);
+        assert_eq!(serialized, source);
+    }
+
+    #[test]
+    fn parses_quick_add_shorthand_tokens() {
+        let parsed = super::parse_quick_input("整理 Ontology 评审 ! @today @waiting due:2026-12-10");
+        assert_eq!(parsed.title, "整理 Ontology 评审");
+        assert!(parsed.important);
+        assert!(parsed.my_day);
+        assert_eq!(parsed.status, crate::model::TodoStatus::Waiting);
+        assert_eq!(parsed.due_date.as_deref(), Some("2026-12-10"));
     }
 }

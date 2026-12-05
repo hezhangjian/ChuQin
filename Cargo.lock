@@ -539,6 +539,7 @@ name = "chuqin-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chuqin-agent",
  "chuqin-core",
  "chuqin-forge",
  "chuqin-office",

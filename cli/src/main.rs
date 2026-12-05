@@ -2,7 +2,7 @@ mod commands;
 
 use clap::{Parser, Subcommand};
 
-use commands::{excel, gitcode, gitee, outlook, pdf, ppt, todo, word};
+use commands::{chat, excel, gitcode, gitee, outlook, pdf, ppt, todo, word};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -20,6 +20,7 @@ struct Cli {
 enum Command {
     // Keep `version` first as the universal metadata command; sort feature commands alphabetically.
     Version,
+    Chat(chat::ChatCommand),
     Excel(excel::ExcelCommand),
     Gitcode(gitcode::GitcodeCommand),
     Gitee(gitee::GiteeCommand),

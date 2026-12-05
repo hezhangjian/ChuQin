@@ -6,8 +6,8 @@
 
 **ChuQin** 是一款本地优先的个人工作台，采用纯 **Rust + NSH** 原生构建，专注做好两件事：**永不下架的纯文本 ToDo** 与 **带本地目录上下文的 CLI Agent 聊天**。
 
-- **纯文本待办（`$CHUQIN_DIR/Todo/*.md`）**：涵盖「我的一天」「收集箱」「重要」「计划中」与自定义清单，底层直接存为兼容 Obsidian、iCloud 与 OneDrive 的标准 Markdown。
-- **待办与聊天闭环**：待办事项可一键「交给聊天推进」，对话结论可一键「收进待办」，配合本地 `OpenCode`、`Claude Code` 或自定义 Agent 命令高效推进工作。
+- **纯文本待办（`$CHUQIN_DIR/Todo/*.md`）**：涵盖「我的一天」「收集箱」「重要」「计划中」「等待/暂缓」与自定义清单，支持进行中 / 等待外部 / 暂缓 / 取消（`- [-]`）/ 完成状态及快捷输入（`!`、`@today`、`@waiting`、`due:YYYY-MM-DD`），兼容 Obsidian、iCloud、Google Drive 与 OneDrive。
+- **待办与聊天闭环 + 会话老化治理**：待办一键「交给聊天推进」，对话结论一键「写回来源待办」或「收进新待办」；内置 `ACP`（如 `agy acp`）、`Antigravity CLI`、`Claude Code`、`Codex CLI`、`Gemini CLI`、`OpenCode` 与自定义命令，并提供磁盘统计、老化清理（GC）与远端会话失效后的重建上下文续聊。
 - **模块化 Rust 库与 CLI**：底层能力沉淀为职责单一的独立 Crate（`chuqin-core`、`chuqin-todo`、`chuqin-agent`、`chuqin-office`、`chuqin-forge`），同时支撑桌面端与 `chuqin` 命令行。
 
 ## 工作目录

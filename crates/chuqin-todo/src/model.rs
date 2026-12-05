@@ -13,6 +13,32 @@ pub enum Scope {
     #[default]
     MyDay,
     Planned,
+    Waiting,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    #[default]
+    Active,
+    Cancelled,
+    Done,
+    Paused,
+    Waiting,
+}
+
+impl TodoStatus {
+    pub fn is_closed(self) -> bool {
+        matches!(self, Self::Cancelled | Self::Done)
+    }
+
+    pub fn is_deferred(self) -> bool {
+        matches!(self, Self::Paused | Self::Waiting)
+    }
+
+    pub fn is_done(self) -> bool {
+        self == Self::Done
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -28,6 +54,8 @@ pub struct TodoItem {
     pub list_title: String,
     pub my_day: bool,
     pub notes: String,
+    #[serde(default)]
+    pub status: TodoStatus,
     pub title: String,
 }
 
@@ -60,6 +88,8 @@ pub struct CreateTaskInput {
     pub my_day: bool,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub status: TodoStatus,
     pub title: String,
 }
 
@@ -73,6 +103,7 @@ pub struct UpdateTaskInput {
     pub list_id: Option<String>,
     pub my_day: Option<bool>,
     pub notes: Option<String>,
+    pub status: Option<TodoStatus>,
     pub title: Option<String>,
 }
 

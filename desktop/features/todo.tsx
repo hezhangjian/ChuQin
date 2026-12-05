@@ -6,14 +6,17 @@ import {
   handoffTodoToChat,
   native,
   openPathInSystem,
+  openRenameList,
   searchQuery,
   selectedTodoId,
   shortPath,
   snapshot,
   todoListId,
   todoScope,
+  todoStatusLabel,
   type TodoItem,
   type TodoScope,
+  type TodoStatus,
 } from '../state/store';
 import {ActionMenu, Button, CheckControl, Choice, Empty, Field, QuickAddInput, Row, StarControl} from '../ui/controls';
 import {Icon, type IconName} from '../ui/icons';
@@ -23,8 +26,17 @@ const smartScopes: {icon: IconName; id: TodoScope; label: string}[] = [
   {icon: 'inbox', id: 'inbox', label: '收集箱'},
   {icon: 'star', id: 'important', label: '重要'},
   {icon: 'calendar', id: 'planned', label: '计划中'},
+  {icon: 'clock', id: 'waiting', label: '等待/暂缓'},
   {icon: 'todos', id: 'all', label: '全部待办'},
   {icon: 'check', id: 'completed', label: '已完成'},
+];
+
+const statusOptions: {title: string; value: TodoStatus}[] = [
+  {title: '进行中', value: 'active'},
+  {title: '等待外部 (@waiting)', value: 'waiting'},
+  {title: '已暂缓 (@paused)', value: 'paused'},
+  {title: '已取消 (- [-])', value: 'cancelled'},
+  {title: '已完成', value: 'done'},
 ];
 
 let quickInputRef: InputRef | undefined;
@@ -34,23 +46,33 @@ export function focusQuickTodo() {
   quickInputRef?.focus();
 }
 
+function isClosed(item: TodoItem): boolean {
+  return item.status === 'done' || item.status === 'cancelled' || item.completed;
+}
+
+function isDeferred(item: TodoItem): boolean {
+  return item.status === 'waiting' || item.status === 'paused';
+}
+
 function matchesScope(item: TodoItem, scope: TodoScope, today: string): boolean {
   switch (scope) {
     case 'my_day':
-      if (item.completed) {
+      if (isClosed(item)) {
         return item.completed_date === today && (item.my_day || item.due_date === today);
       }
-      return item.my_day || (!!item.due_date && item.due_date <= today);
+      return !isDeferred(item) && (item.my_day || (!!item.due_date && item.due_date <= today));
     case 'inbox':
-      return item.list_id === 'Inbox' && !item.completed;
+      return item.list_id === 'Inbox' && !isClosed(item);
     case 'important':
-      return item.important && !item.completed;
+      return item.important && !isClosed(item);
     case 'planned':
-      return !!item.due_date && !item.completed;
+      return !!item.due_date && !isClosed(item);
+    case 'waiting':
+      return isDeferred(item);
     case 'all':
-      return !item.completed;
+      return !isClosed(item);
     case 'completed':
-      return item.completed;
+      return isClosed(item);
   }
 }
 
@@ -77,7 +99,7 @@ function visibleItems(): TodoItem[] {
   });
 
   return filtered.sort((a, b) => {
-    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (isClosed(a) !== isClosed(b)) return isClosed(a) ? 1 : -1;
     if (scope === 'planned' && a.due_date !== b.due_date) {
       return (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999');
     }
@@ -97,25 +119,23 @@ function scopeCount(scope: TodoScope): number {
 }
 
 function submitQuickAdd() {
-  const title = quickTitle().trim();
-  if (!title) return;
+  const raw = quickTitle().trim();
+  if (!raw) return;
 
   const listFilter = todoListId();
   const scope = todoScope();
-  const today = snapshot().todos.today;
 
-  const payload = {
-    chat_session_id: null,
-    directory: null,
-    due_date: !listFilter && scope === 'planned' ? today : null,
-    important: !listFilter && scope === 'important',
-    list_id: listFilter ?? 'Inbox',
-    my_day: !listFilter && scope === 'my_day',
-    notes: '',
-    title,
-  };
-
-  if (act(() => native.todoCreate(JSON.stringify(payload)))) {
+  if (
+    act(() =>
+      native.todoCreateQuick(
+        raw,
+        listFilter ?? 'Inbox',
+        !listFilter && scope === 'my_day',
+        !listFilter && scope === 'important',
+        !listFilter && scope === 'planned'
+      )
+    )
+  ) {
     quickTitle.set('');
   }
 }
@@ -184,6 +204,11 @@ export function TodoNavigator() {
                   <ActionMenu
                     label={`清单操作 ${list().title}`}
                     actions={[
+                      {
+                        icon: 'edit',
+                        label: '重命名清单…',
+                        run: () => openRenameList(list().id, list().title),
+                      },
                       {
                         danger: true,
                         icon: 'trash',
@@ -264,6 +289,20 @@ function TodoDetailPanel(props: {item: TodoItem}) {
             onPress={() =>
               act(() => native.todoUpdate(props.item.id, JSON.stringify({important: !current().important})))
             }
+          />
+        </View>
+
+        <View class="gap-1.5">
+          <Text class="text-xs text-muted-foreground">事项状态</Text>
+          <Choice
+            label="事项状态"
+            value={current().status}
+            items={statusOptions}
+            onChange={(val) => {
+              if (val) {
+                act(() => native.todoUpdate(props.item.id, JSON.stringify({status: val})));
+              }
+            }}
           />
         </View>
 
@@ -389,7 +428,7 @@ export function TodoSurface() {
     return smartScopes.find((s) => s.id === todoScope())?.label ?? '待办';
   };
 
-  const completedCount = () => snapshot().todos.items.filter((t) => t.completed).length;
+  const completedCount = () => snapshot().todos.items.filter((t) => isClosed(t)).length;
   const selectedItem = () => {
     const id = selectedTodoId();
     if (!id) return undefined;
@@ -424,7 +463,7 @@ export function TodoSurface() {
               value={quickTitle()}
               onChange={(v) => quickTitle.set(v)}
               onSubmit={submitQuickAdd}
-              placeholder={`添加任务到「${headerTitle()}」，回车保存…`}
+              placeholder={`添加任务到「${headerTitle()}」（支持 ! @today @waiting due:YYYY-MM-DD）…`}
             />
             <Button label="添加" variant="primary" disabled={!quickTitle().trim()} onPress={submitQuickAdd} />
           </View>
@@ -471,9 +510,10 @@ export function TodoSurface() {
                     onPress={() => selectedTodoId.set(selectedTodoId() === item().id ? null : item().id)}
                     subtitle={[
                       !todoListId() ? item().list_title : '',
+                      item().status !== 'active' && item().status !== 'done' ? todoStatusLabel(item().status) : '',
                       item().my_day && todoScope() !== 'my_day' ? '☀ 我的一天' : '',
                       item().due_date
-                        ? item().due_date! < snapshot().todos.today && !item().completed
+                        ? item().due_date! < snapshot().todos.today && !isClosed(item())
                           ? `逾期 ${item().due_date}`
                           : `截止 ${item().due_date}`
                         : '',

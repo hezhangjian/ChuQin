@@ -6,8 +6,8 @@ English | [简体中文](README_CN.md)
 
 **ChuQin** is a local-first personal workbench centered on plain-text Markdown **ToDo** lists and directory-scoped **CLI Agent Chat**, built natively with Rust and NSH (zero Node.js dependency).
 
-- **Plain-Text ToDo (`$CHUQIN_DIR/Todo/*.md`)**: Human-readable Markdown tasks compatible with Obsidian, iCloud, OneDrive, and Git—immune to cloud shutdowns.
-- **Directory-Scoped Chat**: Collaborate with local CLI Agents (`OpenCode`, `Claude Code`, or custom JSONL runners) inside any folder, and capture action items back into ToDo in one click.
+- **Plain-Text ToDo (`$CHUQIN_DIR/Todo/*.md`)**: Human-readable Markdown tasks compatible with Obsidian, iCloud, Google Drive, OneDrive, and Git—with workflow statuses (`active`, `waiting`, `paused`, `cancelled`, `done`) and shorthand quick-add (`!`, `@today`, `@waiting`, `due:YYYY-MM-DD`).
+- **Directory-Scoped Chat & Aging GC**: Collaborate with local CLI Agents (`ACP`, `Antigravity`, `Claude Code`, `Codex`, `Gemini CLI`, `OpenCode`, or custom JSONL runners), write conclusions directly back into linked ToDo items, and manage disk retention with built-in session aging cleanup (`chuqin chat clean` & Settings GC).
 - **Reusable Rust Libraries & CLI**: Cleanly separated workspace crates (`chuqin-core`, `chuqin-todo`, `chuqin-agent`, `chuqin-office`, `chuqin-forge`) powering both the desktop app and the `chuqin` CLI.
 
 ## Working Directory

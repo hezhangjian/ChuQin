@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use crate::adapters::{AgentConfig, AgentEvent, RunRequest, adapter};
+use crate::adapters::{AgentConfig, AgentEvent, AgentKind, RunRequest, adapter};
 
 const MAX_LINE_BYTES: u64 = 1024 * 1024;
 const MAX_DIAGNOSTIC_CHARS: usize = 8000;
@@ -41,7 +41,10 @@ pub fn launch(config: AgentConfig, request: RunRequest) -> AgentRun {
     let cancelled = Arc::new(AtomicBool::new(false));
     let cancellation = cancelled.clone();
     let worker = thread::spawn(move || {
-        let result = execute(&config, request, &sender, &cancellation);
+        let result = match config.kind {
+            AgentKind::Acp => crate::adapters::acp::execute_acp(&config, request, &sender, &cancellation),
+            _ => execute(&config, request, &sender, &cancellation),
+        };
         let success = matches!(&result, Ok(true));
         if let Err(error) = result {
             let _ = sender.send(AgentEvent::Error {
@@ -60,10 +63,26 @@ pub fn launch(config: AgentConfig, request: RunRequest) -> AgentRun {
     }
 }
 
-struct ManagedChild(Child);
+pub(crate) struct ManagedChild(Child);
 
 impl ManagedChild {
-    fn terminate(&mut self) {
+    pub(crate) fn new(child: Child) -> Self {
+        Self(child)
+    }
+
+    pub(crate) fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.0.stdin.take()
+    }
+
+    pub(crate) fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.0.stdout.take()
+    }
+
+    pub(crate) fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.0.stderr.take()
+    }
+
+    pub(crate) fn terminate(&mut self) {
         #[cfg(unix)]
         {
             unsafe {
@@ -126,12 +145,15 @@ fn execute(
     let write_failed = failed.clone();
     let write_sender = sender.clone();
     let writer = thread::spawn(move || {
-        if let Err(error) = stdin.write_all(&input) {
+        if !input.is_empty()
+            && let Err(error) = stdin.write_all(&input)
+        {
             write_failed.store(true, Ordering::Relaxed);
             let _ = write_sender.send(AgentEvent::Error {
                 message: format!("无法发送消息：{error}"),
             });
         }
+        drop(stdin);
     });
 
     let read_failed = failed.clone();

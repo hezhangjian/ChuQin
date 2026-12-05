@@ -2,6 +2,7 @@ import {Clipboard, List, Scroll, signal, Text, View, type InputRef} from 'nsh';
 import {
   act,
   activeModal,
+  agentKindLabel,
   chatFilter,
   chooseWorkingFolder,
   currentSession,
@@ -10,6 +11,7 @@ import {
   native,
   openCaptureFromChat,
   openPathInSystem,
+  openWritebackToTodo,
   searchQuery,
   section,
   selectedTodoId,
@@ -17,6 +19,7 @@ import {
   shortPath,
   snapshot,
   updateDraft,
+  type AgentKind,
   type ChatSession,
 } from '../state/store';
 import {ActionMenu, Button, Choice, ComposerInput, Hint, Markdown, Row, Suggestion} from '../ui/controls';
@@ -59,15 +62,37 @@ function visibleSessions(): ChatSession[] {
     });
 }
 
-function agentLabel(kind: string): string {
-  switch (kind) {
-    case 'claude_code':
-      return 'Claude Code';
-    case 'custom':
-      return '自定义 Agent';
-    default:
-      return 'OpenCode';
+function agentLabel(kind: AgentKind): string {
+  return agentKindLabel(kind);
+}
+
+function quickAgentItems() {
+  const state = snapshot().chat.state;
+  const detected = snapshot().chat.available_agents;
+  const items: {title: string; value: string}[] = [
+    {title: `默认 (${agentKindLabel(state.agent.kind)})`, value: '__default__'},
+  ];
+  for (const agent of detected) {
+    const suffix = agent.installed ? ' ✓' : '';
+    items.push({title: `${agentKindLabel(agent.kind)}${suffix}`, value: agent.kind});
   }
+  return items;
+}
+
+function switchNewChatAgent(selected: string | null) {
+  if (!selected || selected === '__default__') {
+    act(() => native.chatSetAgent(null));
+    return;
+  }
+  const detected = snapshot().chat.available_agents.find((a) => a.kind === selected);
+  if (!detected) return;
+  const payload = {
+    arguments: detected.default_arguments,
+    executable: detected.resolved_path ?? detected.default_executable,
+    kind: detected.kind,
+    model: '',
+  };
+  act(() => native.chatSetAgent(JSON.stringify(payload)));
 }
 
 export function ChatNavigator() {
@@ -124,7 +149,9 @@ function ChatComposerBox() {
   const isStopping = () => !!sess() && snapshot().chat.stopping.includes(sess()!.id);
   const activeDir = () =>
     sess()?.directory ?? snapshot().chat.state.new_directory ?? snapshot().chat.state.default_directory;
-  const activeAgentKind = () => (sess()?.agent ?? snapshot().chat.state.agent).kind;
+  const activeAgentKind = () =>
+    (sess()?.agent ?? snapshot().chat.state.new_agent ?? snapshot().chat.state.agent).kind;
+  const selectedNewAgentKey = () => snapshot().chat.state.new_agent?.kind ?? '__default__';
 
   return (
     <View class="gap-2">
@@ -151,12 +178,35 @@ function ChatComposerBox() {
                 }}
               />
               <View class="flex-row items-center gap-2">
-                <Button
-                  icon="settings"
-                  label={agentLabel(activeAgentKind())}
-                  onPress={() => activeModal.set('settings')}
-                />
+                <If
+                  when={!sess()}
+                  else={
+                    <Button
+                      icon="settings"
+                      label={agentLabel(activeAgentKind())}
+                      onPress={() => activeModal.set('settings')}
+                    />
+                  }
+                >
+                  <View class="w-44">
+                    <Choice
+                      compact
+                      label="选择 Agent 引擎"
+                      value={selectedNewAgentKey()}
+                      items={quickAgentItems()}
+                      onChange={switchNewChatAgent}
+                    />
+                  </View>
+                  <Button icon="settings" iconOnly label="Agent 与老化设置" onPress={() => activeModal.set('settings')} />
+                </If>
                 <View class="flex-1" />
+                <If when={(sess()?.status === 'failed' || sess()?.status === 'interrupted') && !!sess()?.remote_session_id}>
+                  <Button
+                    icon="refresh"
+                    label="重建上下文续聊"
+                    onPress={() => act(() => native.chatResetRemote(sess()!.id), true)}
+                  />
+                </If>
                 <If when={sess()?.status === 'failed' || sess()?.status === 'interrupted'}>
                   <Button
                     label="编辑后重试"
@@ -307,6 +357,16 @@ export function ChatSurface() {
 
           <If when={!!sess()?.linked_todo_id}>
             <Button
+              icon="edit"
+              label="写回来源待办…"
+              onPress={() => {
+                const lastAssistant = [...(sess()?.entries ?? [])]
+                  .reverse()
+                  .find((e) => e.kind === 'assistant');
+                openWritebackToTodo(sess()!, lastAssistant?.text);
+              }}
+            />
+            <Button
               icon="todos"
               label="查看来源待办"
               onPress={() => {
@@ -394,6 +454,13 @@ export function ChatSurface() {
                                 : '提示'}
                           </Text>
                           <If when={entry().kind === 'assistant'}>
+                            <If when={!!sess()?.linked_todo_id}>
+                              <Button
+                                icon="edit"
+                                label="写回此条…"
+                                onPress={() => openWritebackToTodo(sess()!, entry().text)}
+                              />
+                            </If>
                             <Button
                               icon="todos"
                               label="收进待办…"

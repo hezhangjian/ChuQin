@@ -59,10 +59,50 @@ pub struct ChatSession {
     pub updated_at: u64,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RetentionPolicy {
+    #[serde(default)]
+    pub auto_prune_on_startup: bool,
+    #[serde(default = "default_true")]
+    pub clean_remote_sessions: bool,
+    #[serde(default = "default_keep_recent")]
+    pub keep_recent: usize,
+    #[serde(default = "default_max_age_days")]
+    pub max_age_days: u64,
+    #[serde(default = "default_true")]
+    pub prune_archived_only: bool,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            auto_prune_on_startup: false,
+            clean_remote_sessions: true,
+            keep_recent: default_keep_recent(),
+            max_age_days: default_max_age_days(),
+            prune_archived_only: true,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_keep_recent() -> usize {
+    20
+}
+
+fn default_max_age_days() -> u64 {
+    30
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ChatStoreState {
     pub agent: AgentConfig,
     pub default_directory: String,
+    #[serde(default)]
+    pub new_agent: Option<AgentConfig>,
     #[serde(default)]
     pub new_directory: Option<String>,
     #[serde(default)]
@@ -71,6 +111,8 @@ pub struct ChatStoreState {
     pub pending_todo_id: Option<String>,
     #[serde(default)]
     pub recent_directories: Vec<String>,
+    #[serde(default)]
+    pub retention: RetentionPolicy,
     #[serde(default)]
     pub selected_session_id: Option<String>,
     #[serde(default)]
@@ -83,10 +125,12 @@ impl ChatStoreState {
         Self {
             agent: AgentConfig::default(),
             default_directory: default_directory.clone(),
+            new_agent: None,
             new_directory: Some(default_directory.clone()),
             new_draft: String::new(),
             pending_todo_id: None,
             recent_directories: vec![default_directory],
+            retention: RetentionPolicy::default(),
             selected_session_id: None,
             sessions: Vec::new(),
             version: 1,

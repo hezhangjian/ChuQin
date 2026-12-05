@@ -1,3 +1,4 @@
+pub mod chat;
 pub mod excel;
 pub mod gitcode;
 pub mod gitee;
@@ -19,6 +20,7 @@ pub fn run(command: Command) -> Result<()> {
         Command::Version => {
             println!("{}", env!("CARGO_PKG_VERSION"));
         }
+        Command::Chat(command) => chat::run(&ctx, command)?,
         Command::Excel(command) => excel::run(&ctx, command)?,
         Command::Gitcode(command) => gitcode::run(&ctx, command)?,
         Command::Gitee(command) => gitee::run(&ctx, command)?,

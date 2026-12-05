@@ -38,8 +38,8 @@ test('todo markdown lifecycle and bidirectional chat handoff', async () => {
   await app.waitFor('稳稳承托，今日清爽');
   await capture('todo-empty');
 
-  // 2. Quick-add a task into My Day.
-  await app.type('label:快速添加待办', '梳理 Ontology 评估基线');
+  // 2. Quick-add a task with inline shorthand (`!`) into My Day.
+  await app.type('label:快速添加待办', '梳理 Ontology 评估基线 !');
   await app.press('添加');
   await app.waitFor('梳理 Ontology 评估基线');
   await capture('todo-added');
@@ -61,14 +61,22 @@ test('todo markdown lifecycle and bidirectional chat handoff', async () => {
   await app.waitFor('已结合目录完成初步梳理', {timeout: 15000});
   await capture('chat-replied');
 
-  // 6. Capture follow-up from Assistant reply back into ToDo.
+  // 6. Write back conclusion directly to the linked source ToDo.
+  await app.press('写回此条…');
+  await app.waitFor('写回来源待办');
+  await app.press('写回待办');
+  await app.waitFor('待办详情');
+  await app.press('打开关联对话');
+  await app.waitFor('已结合目录完成初步梳理');
+
+  // 7. Capture follow-up from Assistant reply back into ToDo.
   await app.press('收进待办…');
   await app.waitFor('收进待办');
   await app.clear('label:待办标题');
   await app.type('label:待办标题', '补充异常样本评测集');
   await app.press('保存待办');
 
-  // 7. Back in ToDo: both tasks are visible; complete and archive one.
+  // 8. Back in ToDo: both tasks are visible; complete and archive one.
   await app.waitFor('补充异常样本评测集');
   expect(app.texts().some((t) => t.includes('已关联对话'))).toBe(true);
   await app.press('label:完成 补充异常样本评测集');
@@ -76,4 +84,11 @@ test('todo markdown lifecycle and bidirectional chat handoff', async () => {
   await app.press('归档已完成 (1)');
   await app.waitUntil(() => !app.shows('补充异常样本评测集'));
   await capture('todo-archived');
+
+  // 9. Open Settings and verify storage stats & aging dry-run preview.
+  await app.press('label:设置');
+  await app.waitFor('存储与会话老化（GC）');
+  await app.press('预览可清理');
+  await app.waitFor('当前没有符合老化条件的旧对话。');
+  await app.press('取消');
 });

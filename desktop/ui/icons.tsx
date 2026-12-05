@@ -7,6 +7,7 @@ const paths = {
   chats: 'M21 11a8 8 0 0 1-8 8H8l-5 3 1-6a8 8 0 1 1 17-5Z',
   check: 'M5 12l4 4L19 6',
   chevron: 'M9 5l7 7-7 7',
+  clock: 'M12 6v6l4 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
   close: 'M6 6l12 12 M18 6 6 18',
   copy: 'M8 8h12v13H8Z M16 8V3H3v13h5',
   down: 'M5 9l7 7 7-7',
@@ -18,6 +19,7 @@ const paths = {
   panel: 'M3 4h18v16H3Z M9 4v16',
   pin: 'M9 3h6l-1 6 4 4H6l4-4Z M12 13v8',
   plus: 'M12 5v14 M5 12h14',
+  refresh: 'M20 11a8 8 0 0 0-14.5-4.5L3 9 M3 4v5h5 M4 13a8 8 0 0 0 14.5 4.5L21 15 M21 20v-5h-5',
   search: 'M15 15l6 6 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
   send: 'M12 20V4 M5 11l7-7 7 7',
   settings:

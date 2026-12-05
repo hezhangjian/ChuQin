@@ -364,8 +364,10 @@ fn test_ui(repo: &Path, args: &TestUiArgs) -> Result<()> {
     let inbox_md =
         fs::read_to_string(chuqin_dir.join("Todo/Inbox.md")).context("expected Todo/Inbox.md to be created")?;
     ensure!(
-        inbox_md.contains("梳理 Ontology 评估基线") && inbox_md.contains("[chat:"),
-        "Inbox.md missing expected task or chat link:\n{inbox_md}"
+        inbox_md.contains("梳理 Ontology 评估基线 ★")
+            && inbox_md.contains("[chat:")
+            && inbox_md.contains("已结合目录完成初步梳理"),
+        "Inbox.md missing expected task, star flag, chat link, or writeback note:\n{inbox_md}"
     );
 
     let archive_entries: Vec<PathBuf> = fs::read_dir(chuqin_dir.join("Todo/Archive"))

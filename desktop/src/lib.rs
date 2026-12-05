@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use chuqin_agent::{AgentConfig, AgentController};
+use chuqin_agent::{AgentConfig, AgentController, RetentionPolicy};
 use chuqin_core::atomic::write_atomic;
 use chuqin_core::{AppContext, load_context};
-use chuqin_todo::{CreateTaskInput, TodoStore, UpdateTaskInput};
+use chuqin_todo::{CreateTaskInput, TodoStatus, TodoStore, UpdateTaskInput, parse_quick_input};
 use nsh_core::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -19,6 +19,26 @@ fn native(registry: &mut Registry) {
 struct SettingsPayload {
     agent: AgentConfig,
     default_directory: String,
+    #[serde(default)]
+    retention: Option<RetentionPolicy>,
+}
+
+#[derive(Deserialize)]
+struct AppendNotePayload {
+    #[serde(default)]
+    chat_session_id: Option<String>,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    status: Option<TodoStatus>,
+}
+
+#[derive(Deserialize)]
+struct PrunePayload {
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    policy: Option<RetentionPolicy>,
 }
 
 /// Owns ChuQin's Markdown ToDo store and CLI Agent session controller.
@@ -84,6 +104,41 @@ impl AppBackend {
         Ok(self.snapshot())
     }
 
+    /// Creates a ToDo item by parsing inline shorthand tokens (`!`, `@today`, `@waiting`, `@paused`, `due:YYYY-MM-DD`).
+    pub fn todo_create_quick(
+        &mut self,
+        raw: String,
+        list_id: Option<String>,
+        scope_my_day: bool,
+        scope_important: bool,
+        scope_planned: bool,
+    ) -> Result<String, String> {
+        let parsed = parse_quick_input(&raw);
+        let today = chuqin_todo::store::today_string();
+        let input = CreateTaskInput {
+            chat_session_id: None,
+            directory: None,
+            due_date: parsed.due_date.or_else(|| scope_planned.then_some(today)),
+            important: parsed.important || scope_important,
+            list_id,
+            my_day: parsed.my_day || scope_my_day,
+            notes: String::new(),
+            status: parsed.status,
+            title: parsed.title,
+        };
+        self.todos.create_task(input).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Appends a conclusion note to an existing ToDo item and optionally updates its status.
+    pub fn todo_append_note(&mut self, id: String, payload_json: String) -> Result<String, String> {
+        let payload: AppendNotePayload = serde_json::from_str(&payload_json).map_err(err_str)?;
+        self.todos
+            .append_note(&id, &payload.note, payload.status, payload.chat_session_id)
+            .map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
     /// Toggles the completion state of a ToDo item.
     pub fn todo_toggle(&mut self, id: String) -> Result<String, String> {
         self.todos.toggle_task(&id).map_err(err_str)?;
@@ -115,6 +170,12 @@ impl AppBackend {
         Ok(self.snapshot())
     }
 
+    /// Renames an existing Markdown ToDo list heading while preserving its filename ID.
+    pub fn todo_rename_list(&mut self, list_id: String, title: String) -> Result<String, String> {
+        self.todos.rename_list(&list_id, &title).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
     /// Deletes a custom Markdown ToDo list file.
     pub fn todo_delete_list(&mut self, list_id: String) -> Result<String, String> {
         self.todos.delete_list(&list_id).map_err(err_str)?;
@@ -131,6 +192,58 @@ impl AppBackend {
     pub fn chat_set_directory(&mut self, directory: String) -> Result<String, String> {
         self.chats.set_new_directory(directory).map_err(err_str)?;
         Ok(self.snapshot())
+    }
+
+    /// Overrides the CLI Agent preset for the next new conversation (`None` resets to global default).
+    pub fn chat_set_agent(&mut self, payload_json: Option<String>) -> Result<String, String> {
+        let agent = match payload_json {
+            Some(raw) => Some(serde_json::from_str::<AgentConfig>(&raw).map_err(err_str)?),
+            None => None,
+        };
+        self.chats.set_new_agent(agent).map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Resets an expired remote session ID and seeds a fresh continuation draft from linked ToDo context.
+    pub fn chat_reset_remote(&mut self, session_id: String) -> Result<String, String> {
+        let linked_todo_id = self
+            .chats
+            .snapshot()
+            .state
+            .sessions
+            .into_iter()
+            .find(|s| s.id == session_id)
+            .and_then(|s| s.linked_todo_id);
+        let todo_context = linked_todo_id.and_then(|tid| {
+            self.todos.snapshot().ok().and_then(|snap| {
+                snap.items.into_iter().find(|t| t.id == tid).map(|t| {
+                    if t.notes.trim().is_empty() {
+                        t.title
+                    } else {
+                        format!("{}\n{}", t.title, t.notes)
+                    }
+                })
+            })
+        });
+        self.chats
+            .reset_remote_session(&session_id, todo_context.as_deref())
+            .map_err(err_str)?;
+        Ok(self.snapshot())
+    }
+
+    /// Previews or executes aged chat session cleanup according to the retention policy.
+    pub fn chat_prune(&mut self, payload_json: String) -> Result<String, String> {
+        let payload: PrunePayload = serde_json::from_str(&payload_json).map_err(err_str)?;
+        let report = self
+            .chats
+            .prune_sessions(payload.policy, payload.dry_run)
+            .map_err(err_str)?;
+        let snapshot_val: serde_json::Value = serde_json::from_str(&self.snapshot()).map_err(err_str)?;
+        Ok(json!({
+            "report": report,
+            "snapshot": snapshot_val,
+        })
+        .to_string())
     }
 
     /// Updates the unsent draft of the selected or new conversation.
@@ -215,11 +328,11 @@ impl AppBackend {
         Ok(json!({ "filename": filename, "markdown": markdown }).to_string())
     }
 
-    /// Updates CLI Agent configuration and default working directory.
+    /// Updates CLI Agent configuration, default working directory, and retention policy.
     pub fn save_settings(&mut self, payload_json: String) -> Result<String, String> {
         let payload: SettingsPayload = serde_json::from_str(&payload_json).map_err(err_str)?;
         self.chats
-            .update_settings(payload.agent, payload.default_directory)
+            .update_settings(payload.agent, payload.default_directory, payload.retention)
             .map_err(err_str)?;
         Ok(self.snapshot())
     }
